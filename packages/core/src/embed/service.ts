@@ -72,7 +72,50 @@ export class EmbeddingService implements VectorSearchProvider {
     return ids.length;
   }
 
-  /** Chunks an item's text and (if enabled) embeds the chunks. */
+  /**
+   * A few lines that say what the item is: title, the model's summary, tags, keywords and the user's note.
+   * Embedded as one extra vector, it lets a Chinese question reach an English page through its Chinese
+   * summary (and vice versa), which the page's own passages cannot.
+   */
+  private cardText(itemId: number): string | null {
+    const { repos } = this.ctx;
+    const row = repos.items.getRow(itemId);
+    if (!row || (!row.summary && !row.note)) return null;
+    const tags = repos.items.tags(itemId).map((t) => t.tag);
+    const keywords = parseJson<string[]>(row.keywords, []);
+    return [row.title, row.summary, tags.join('、'), keywords.join(', '), row.note]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .join('\n');
+  }
+
+  /** Re-embeds only the item's card (after understanding, or when the user edits tags, note or title). */
+  async indexCard(itemId: number): Promise<void> {
+    const { repos } = this.ctx;
+    if (!repos.items.getRow(itemId)) return;
+    const card = repos.chunks.setCard(itemId, this.cardText(itemId));
+    const embedder = this.embedder;
+    if (!embedder) return;
+    if (card) {
+      const [vector] = await embedder.embed([card.text], 'passage');
+      // the card may have been replaced while embedding
+      if (vector && repos.chunks.get([card.id]).length) repos.chunks.setEmbedding(card.id, vector, embedder.id);
+    }
+    if (this.indexLoaded && this.index.model === embedder.id) {
+      this.index.upsertItem(itemId, repos.chunks.embeddingsForItem(itemId, embedder.id));
+    }
+  }
+
+  /** Items understood before cards existed (or whose card was lost) get one. Returns how many were queued. */
+  backfillCards(): number {
+    const { repos, scheduler } = this.ctx;
+    const ids = repos.items.idsWhere(
+      '(summary IS NOT NULL OR note IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM chunks c WHERE c.item_id = items.id AND c.idx = -1)',
+    );
+    for (const itemId of ids) scheduler.schedule('card', { itemId });
+    return ids.length;
+  }
+
+  /** Chunks an item's text and (if enabled) embeds the chunks and the item's card. */
   async indexItem(itemId: number): Promise<'done' | 'skipped'> {
     const { repos, clock } = this.ctx;
     const row = repos.items.getRow(itemId);
@@ -83,7 +126,12 @@ export class EmbeddingService implements VectorSearchProvider {
       : [row.title, row.summary, meta.description].filter((part) => part && part.trim()).join('\n\n');
     let texts = chunkText(source, { targetTokens: 350, overlapTokens: 50, maxChunks: 400 });
     if (!texts.length) texts = [row.title];
-    const chunks = repos.db.transaction(() => repos.chunks.replaceForItem(itemId, texts))();
+    const cardText = row.text?.trim() ? this.cardText(itemId) : null; // title-only items: the passage already is the card
+    const chunks = repos.db.transaction(() => {
+      const passages = repos.chunks.replaceForItem(itemId, texts);
+      const card = repos.chunks.setCard(itemId, cardText);
+      return card ? [...passages, card] : passages;
+    })();
 
     const embedder = this.embedder;
     if (!embedder) {
@@ -93,7 +141,7 @@ export class EmbeddingService implements VectorSearchProvider {
     }
     repos.items.update(itemId, { embed_state: 'running' });
     try {
-      const inputs = chunks.map((chunk) => `${row.title}\n${chunk.text}`);
+      const inputs = chunks.map((chunk) => (chunk.idx < 0 ? chunk.text : `${row.title}\n${chunk.text}`));
       const vectors: Float32Array[] = [];
       for (let i = 0; i < inputs.length; i += BATCH_SIZE) {
         vectors.push(...(await embedder.embed(inputs.slice(i, i + BATCH_SIZE), 'passage')));

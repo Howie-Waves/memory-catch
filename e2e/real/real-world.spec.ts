@@ -166,7 +166,10 @@ test.describe.serial('real world', () => {
     for (const { q, expectDomain } of QUESTIONS) {
       const { events, ms } = await chat(q);
       const tools = events.filter((e): e is Extract<ChatEvent, { type: 'tool_start' }> => e.type === 'tool_start').map((e) => e.label);
-      const text = events.filter((e): e is Extract<ChatEvent, { type: 'text_delta' }> => e.type === 'text_delta').map((e) => e.delta).join('');
+      // the answer as the user sees it: narration between lookups is moved into the steps
+      const done = events.find((e): e is Extract<ChatEvent, { type: 'done' }> => e.type === 'done');
+      const text = done?.message.text ?? events.filter((e): e is Extract<ChatEvent, { type: 'text_delta' }> => e.type === 'text_delta').map((e) => e.delta).join('');
+      const notes = done?.message.toolTrace.filter((t) => t.name === 'note').map((t) => t.label) ?? [];
       const citations = events.filter((e): e is Extract<ChatEvent, { type: 'citations' }> => e.type === 'citations').flatMap((e) => e.items);
       const error = events.find((e): e is Extract<ChatEvent, { type: 'error' }> => e.type === 'error');
       const hit = !expectDomain || citations.some((c) => c.domain.endsWith(expectDomain));
@@ -174,6 +177,7 @@ test.describe.serial('real world', () => {
       report(
         `### ${q}`,
         `- 用时 ${(ms / 1000).toFixed(1)} 秒 · 工具：${tools.join(' → ') || '无'}${error ? ` · 错误：${error.message}` : ''}`,
+        ...(notes.length ? [`- 过程中的说明（显示在步骤里）：${notes.join(' / ')}`] : []),
         `- 引用：${citations.map((c) => `[#${c.id}] ${c.title.slice(0, 40)}`).join('；') || '无'}${expectDomain ? (hit ? ' ✓' : ` ✗ 应引用 ${expectDomain}`) : ''}`,
         '',
         text.trim().replace(/^/gm, '> '),

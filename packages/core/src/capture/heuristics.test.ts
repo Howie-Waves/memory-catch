@@ -36,3 +36,15 @@ describe('isPlaceholderTitle', () => {
     expect(isPlaceholderTitle('Native Sparse Attention', url)).toBe(false);
   });
 });
+
+describe('titleFromUrl', () => {
+  it('reads like a title when the URL allows, and stays a placeholder', async () => {
+    const { titleFromUrl } = await import('./heuristics');
+    const wiki = 'https://en.wikipedia.org/wiki/Transformer_(deep_learning_architecture)';
+    expect(titleFromUrl(wiki)).toBe('Transformer (deep learning architecture)');
+    expect(titleFromUrl('https://huggingface.co/papers/2502.11089')).toBe('huggingface.co/papers/2502.11089');
+    expect(titleFromUrl('https://news.ycombinator.com/')).toBe('news.ycombinator.com');
+    expect(titleFromUrl('https://zh.wikipedia.org/wiki/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6')).toBe('注意力机制');
+    expect(isPlaceholderTitle(titleFromUrl(wiki), wiki)).toBe(true);
+  });
+});

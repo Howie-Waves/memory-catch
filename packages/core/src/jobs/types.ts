@@ -1,6 +1,6 @@
 import type { JobRow } from '../repo/rows';
 
-export type JobType = 'extract' | 'enrich' | 'embed' | 'name_session';
+export type JobType = 'extract' | 'enrich' | 'embed' | 'card' | 'name_session';
 
 /** Lanes have independent concurrency limits so slow model calls never block PDF parsing, etc. */
 export type JobLane = 'extract' | 'llm' | 'embed';
@@ -9,6 +9,7 @@ export const JOB_PRIORITY: Record<JobType, number> = {
   extract: 10,
   enrich: 20,
   embed: 30,
+  card: 35,
   name_session: 40,
 };
 

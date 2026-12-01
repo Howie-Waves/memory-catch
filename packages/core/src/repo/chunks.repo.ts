@@ -25,8 +25,19 @@ export function bufferToVector(buffer: Buffer): Float32Array {
   return new Float32Array(copy.buffer);
 }
 
+/** Index of an item's "card" chunk: title, summary, tags and keywords, embedded but not full-text indexed. */
+export const CARD_IDX = -1;
+
 export class ChunksRepo {
   constructor(private readonly db: Db) {}
+
+  /** Replaces the item's card (or removes it when `text` is null). The card is not put into chunks_fts. */
+  setCard(itemId: number, text: string | null): ChunkRow | null {
+    this.db.prepare('DELETE FROM chunks WHERE item_id = ? AND idx = ?').run(itemId, CARD_IDX);
+    if (!text) return null;
+    const id = Number(this.db.prepare('INSERT INTO chunks (item_id, idx, text) VALUES (?, ?, ?)').run(itemId, CARD_IDX, text).lastInsertRowid);
+    return { id, item_id: itemId, idx: CARD_IDX, text };
+  }
 
   /** Replaces all chunks of an item (and their full-text rows). */
   replaceForItem(itemId: number, texts: string[]): ChunkRow[] {
@@ -42,8 +53,9 @@ export class ChunksRepo {
     return rows;
   }
 
+  /** The item's text passages, in order (without its card). */
   forItem(itemId: number): ChunkRow[] {
-    return this.db.prepare('SELECT id, item_id, idx, text FROM chunks WHERE item_id = ? ORDER BY idx').all(itemId) as ChunkRow[];
+    return this.db.prepare('SELECT id, item_id, idx, text FROM chunks WHERE item_id = ? AND idx >= 0 ORDER BY idx').all(itemId) as ChunkRow[];
   }
 
   get(ids: number[]): ChunkRow[] {
@@ -75,6 +87,6 @@ export class ChunksRepo {
   }
 
   countForItem(itemId: number): number {
-    return this.db.prepare('SELECT COUNT(*) FROM chunks WHERE item_id = ?').pluck().get(itemId) as number;
+    return this.db.prepare('SELECT COUNT(*) FROM chunks WHERE item_id = ? AND idx >= 0').pluck().get(itemId) as number;
   }
 }

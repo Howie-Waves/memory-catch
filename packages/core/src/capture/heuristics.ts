@@ -121,7 +121,7 @@ export function cleanTitle(title: string, siteName?: string): string {
  */
 export function isPlaceholderTitle(title: string, url: string): boolean {
   const t = title.trim();
-  if (!t || t === url) return true;
+  if (!t || t === url || t === titleFromUrl(url)) return true;
   if (/\.pdf$/i.test(t)) return true;
   if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(t)) return true;
   try {
@@ -131,5 +131,27 @@ export function isPlaceholderTitle(title: string, url: string): boolean {
     return t === last;
   } catch {
     return false;
+  }
+}
+
+/**
+ * A readable stand-in title for a page we could not read yet: the last path segment when it reads like
+ * words ("Transformer (deep learning architecture)"), else host and path. Recognised as a placeholder,
+ * so the real title replaces it once the page is fetched.
+ */
+export function titleFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const last = decodeURIComponent(segments.at(-1) ?? '')
+      .replace(/\.(html?|php|aspx?)$/i, '')
+      .replace(/[_+]+/g, ' ')
+      .trim();
+    const wordy = (last.match(/[\p{L}]/gu) ?? []).length >= 4 && !/^\d{4}\.\d{4,5}(v\d+)?$/.test(last);
+    if (wordy && /\s|[\p{Script=Han}]/u.test(last)) return last;
+    const path = decodeURIComponent(parsed.pathname).replace(/\/$/, '');
+    return `${parsed.hostname.replace(/^www\./, '')}${path}`;
+  } catch {
+    return url;
   }
 }

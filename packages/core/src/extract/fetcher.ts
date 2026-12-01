@@ -83,15 +83,21 @@ export async function fetchResource(url: string, opts: FetchOptions = {}): Promi
   let size = 0;
   const reader = response.body?.getReader();
   if (reader) {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBytes) {
-        await reader.cancel();
-        throw new PermanentJobError(`页面太大（超过 ${Math.round(maxBytes / 1e6)}MB）`);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel();
+          throw new PermanentJobError(`页面太大（超过 ${Math.round(maxBytes / 1e6)}MB）`);
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+    } catch (error) {
+      // the download can also stall halfway (slow proxy): that is a network problem, not a bad page
+      if (error instanceof PermanentJobError) throw error;
+      throw new Error(describeNetworkError(error, url), { cause: error });
     }
   }
   const bytes = new Uint8Array(size);

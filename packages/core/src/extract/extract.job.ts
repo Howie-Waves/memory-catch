@@ -12,13 +12,22 @@ import { extractPdf } from './pdf';
  * Gets text for items the browser could not read: PDFs that were never
  * uploaded and tabs that were discarded or captured as bare links.
  */
+/** After its quick retries, a page that could not be downloaded is tried again later (flaky networks heal). */
+export const SLOW_RETRY_MS = [10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000];
+
+function laterText(ms: number): string {
+  return ms >= 24 * 60 * 60_000 ? `${Math.round(ms / (24 * 60 * 60_000))} 天` : ms >= 60 * 60_000 ? `${Math.round(ms / (60 * 60_000))} 小时` : `${Math.round(ms / 60_000)} 分钟`;
+}
+
 export function createExtractHandler(
   ctx: CoreContext,
   capture: CaptureService,
   fetchOptions: FetchOptions = {},
 ): JobHandler {
   async function download(itemId: number, url: string): Promise<void> {
-    const resource = await fetchResource(url, fetchOptions);
+    // a whole PDF over a slow connection or proxy can take a while
+    const pdfLike = ctx.repos.items.getSummaryRow(itemId)?.content_source === 'pdf' || /\.pdf($|[?#])|\/pdf\//i.test(url);
+    const resource = await fetchResource(url, pdfLike ? { timeoutMs: 120_000, ...fetchOptions } : fetchOptions);
     if (resource.kind === 'pdf' && resource.bytes) {
       const pdf = await extractPdf(resource.bytes);
       capture.applyExtractedText(itemId, {
@@ -84,12 +93,17 @@ export function createExtractHandler(
     onFailed(job, error) {
       const itemId = job.item_id;
       if (itemId === null || !ctx.repos.items.getSummaryRow(itemId)) return;
+      const payload = parseJson<{ mode?: string; retries?: number }>(job.payload, {});
       // the item already has its landing page's text; the full text was a bonus
-      if (parseJson<{ mode?: string }>(job.payload, {}).mode === 'pdf_fulltext') {
+      if (payload.mode === 'pdf_fulltext') {
         ctx.logger.info(`没能下载论文全文（条目 #${itemId}）：${errorMessage(error)}`);
         return;
       }
-      ctx.repos.items.update(itemId, { extract_state: 'failed', last_error: `抓取正文失败：${errorMessage(error)}` });
+      const retries = payload.retries ?? 0;
+      const later = !(error instanceof PermanentJobError) ? SLOW_RETRY_MS[retries] : undefined;
+      if (later !== undefined) ctx.scheduler.schedule('extract', { itemId, payload: { ...payload, retries: retries + 1 }, delayMs: later });
+      const suffix = later !== undefined ? `（${laterText(later)}后自动再试）` : '';
+      ctx.repos.items.update(itemId, { extract_state: 'failed', last_error: `抓取正文失败：${errorMessage(error)}${suffix}` });
       // still understand and index what we have (title, URL), so the item stays findable
       ctx.scheduler.schedule('enrich', { itemId });
       ctx.scheduler.schedule('embed', { itemId });

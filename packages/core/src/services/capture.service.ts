@@ -8,7 +8,7 @@ import {
   type ItemMeta,
   type ItemSummary,
 } from '@memory-catch/contract';
-import { cleanTitle, guessKind, isPlaceholderTitle } from '../capture/heuristics';
+import { cleanTitle, guessKind, isPlaceholderTitle, titleFromUrl } from '../capture/heuristics';
 import type { CoreContext } from '../context';
 import { extractPdf, looksLikePdf } from '../extract/pdf';
 import type { ItemPatch } from '../repo/items.repo';
@@ -168,7 +168,9 @@ export class CaptureService {
     now: number,
   ): number {
     const { repos } = this.ctx;
-    const title = cleanTitle(tab.title || prepared.title || '', prepared.meta.siteName) || tab.url;
+    const cleaned = cleanTitle(tab.title || prepared.title || '', prepared.meta.siteName);
+    // a loading tab shows its host or URL as title: show something readable until the page is fetched
+    const title = cleaned && !isPlaceholderTitle(cleaned, tab.url) ? cleaned : titleFromUrl(tab.url);
     const id = repos.items.insert({
       url: tab.url,
       url_key: urlKey,

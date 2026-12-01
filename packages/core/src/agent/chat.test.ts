@@ -186,6 +186,46 @@ describe('ChatService', () => {
     await core.close();
   });
 
+  // the side panel closes right after the user confirms, while the assistant is still finishing its sentence
+  const proposeThenKeepTalking = () =>
+    new ScriptedLlm([
+      { text: '好的，我准备收起 Tokio 教程：', toolCalls: [{ name: 'propose_catch', input: { tabIds: [11] } }] },
+      { text: '确认后就会关掉它。', delayMs: 2_000 },
+    ]);
+
+  it('keeps the text, steps and proposal of a turn cut short', async () => {
+    const { core } = await seeded(proposeThenKeepTalking());
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 50);
+    const { done, conversationId } = await chatOnce(core, { message: '收起 Tokio', context: { surface: 'sidepanel', openTabs: tabs } }, controller.signal);
+    expect(done.message.status).toBe('aborted');
+    expect(done.message.text).toBe('好的，我准备收起 Tokio 教程：');
+    expect(done.message.toolTrace.map((t) => t.name)).toEqual(['propose_catch']);
+    expect(done.message.actions).toHaveLength(1);
+    // and that is what a reload shows
+    expect(core.chat.get(conversationId).messages[1]!.text).toBe('好的，我准备收起 Tokio 教程：');
+    await core.close();
+  });
+
+  it('records a confirmation made while the assistant is still writing', async () => {
+    const { core } = await seeded(proposeThenKeepTalking());
+    let conversationId = '';
+    const confirmations: Promise<unknown>[] = [];
+    await core.chat.send({ message: '收起 Tokio', context: { surface: 'sidepanel', openTabs: tabs } }, (event) => {
+      if (event.type === 'start') conversationId = event.conversationId;
+      if (event.type === 'action') {
+        confirmations.push(
+          new Promise((resolve) => setTimeout(() => resolve(core.chat.applyActionResult(conversationId, event.action.id, { state: 'done' })), 20)),
+        );
+      }
+    });
+    await Promise.all(confirmations);
+    const saved = core.chat.get(conversationId).messages[1]!;
+    expect(saved.actions[0]!.state).toBe('done');
+    expect(saved.text).toBe('好的，我准备收起 Tokio 教程：\n\n确认后就会关掉它。');
+    await core.close();
+  });
+
   it('stops quietly when the client disconnects', async () => {
     const llm = new ScriptedLlm([{ text: 'slow', delayMs: 2_000 }]);
     const { core } = await seeded(llm);

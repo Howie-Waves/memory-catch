@@ -266,6 +266,33 @@ describe('server-side extraction', () => {
     await core.close();
   });
 
+  it('tries pages again later when the network keeps failing, and picks them up when it works', async () => {
+    let online = false;
+    const fetchImpl = (async () => {
+      if (!online) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+      return new Response('<html><head><title>Transformer (deep learning)</title></head><body><article>' + '<p>The transformer uses positional encoding and multi-head attention.</p>'.repeat(8) + '</article></body></html>', { headers: { 'content-type': 'text/html' } });
+    }) as unknown as typeof fetch;
+    const { core, clock } = createTestCore({ llm: new ScriptedLlm(() => ({ text: enrichJson({ title: undefined }) })), fetchOptions: { fetchImpl } });
+    const url = 'https://en.wikipedia.org/wiki/Transformer_(deep_learning_architecture)';
+    const id = core.capture.capture(captureRequest([{ url, title: 'en.wikipedia.org', content: { kind: 'unavailable', reason: 'loading' } }])).results[0]!.itemId!;
+    expect(core.items.get(id).title).toBe('Transformer (deep learning architecture)'); // readable until the page arrives
+    for (const step of [0, 1_000, 2_000, 3_000]) {
+      clock.advance(step);
+      await core.runner.drain();
+    }
+    const waiting = core.items.get(id);
+    expect(waiting.processing.extract).toBe('failed');
+    expect(waiting.processing.error).toMatch(/en\.wikipedia\.org 响应超时.*10 分钟后自动再试/);
+
+    online = true;
+    clock.advance(10 * 60_000);
+    await core.runner.drain();
+    const fetched = core.items.get(id);
+    expect(fetched.processing.extract).toBe('done');
+    expect(fetched.title).toBe('Transformer (deep learning)');
+    await core.close();
+  });
+
   it('keeps an item findable by title when its page cannot be downloaded', async () => {
     const base = await site({});
     const { core } = createTestCore({ llm: new ScriptedLlm(() => ({ text: enrichJson({ summary: '无法访问的页面' }) })) });

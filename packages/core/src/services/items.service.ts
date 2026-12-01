@@ -65,6 +65,7 @@ export class ItemsService {
       if (body.tags !== undefined) repos.items.setUserTags(id, body.tags);
       repos.items.syncFts(id);
     })();
+    if (body.title !== undefined || body.note !== undefined || body.tags !== undefined) this.ctx.scheduler.schedule('card', { itemId: id });
     this.emit([id]);
     return this.get(id);
   }

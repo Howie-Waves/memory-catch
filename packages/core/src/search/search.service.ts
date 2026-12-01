@@ -28,8 +28,11 @@ const HAN = /\p{Script=Han}/u;
  */
 export function queryConcepts(q: string): string[] {
   const out: string[] = [];
+  const all = queryTerms(q);
+  // lone Chinese characters (过, 做, 的…) are mostly particles: they only count when the query has nothing longer
+  const dropSingles = all.some((w) => !(w.length === 1 && HAN.test(w)));
   for (const chunk of q.split(/[\s,，。.!！?？;；:：、()（）"“”'‘’]+/u).filter(Boolean)) {
-    const words = queryTerms(chunk);
+    const words = queryTerms(chunk).filter((w) => !(dropSingles && w.length === 1 && HAN.test(w)));
     // a compound is short, all Chinese, and made only of its words (a clause like "它的核心思路是什么" loses fillers)
     const compound = words.length >= 2 && chunk.length <= 6 && words.join('') === chunk && words.every((w) => HAN.test(w));
     if (compound) {
@@ -59,6 +62,9 @@ export function toFilterSpec(filters: ItemFiltersInput): ItemFilterSpec {
 interface Candidate {
   itemId: number;
   score: number;
+  /** Best keyword evidence (metadata or text match, whichever ranks higher): counted once, not twice. */
+  keywordScore: number;
+  semanticScore: number;
   chunkId?: number;
   keyword: boolean;
   semantic: boolean;
@@ -85,8 +91,11 @@ export class SearchService {
 
     const add = (itemId: number, rank: number, weight: number, patch: Partial<Candidate>) => {
       if (!allowed.has(itemId)) return;
-      const current = candidates.get(itemId) ?? { itemId, score: 0, keyword: false, semantic: false };
-      current.score += weight / (RRF_K + rank);
+      const current = candidates.get(itemId) ?? { itemId, score: 0, keywordScore: 0, semanticScore: 0, keyword: false, semantic: false };
+      const contribution = weight / (RRF_K + rank);
+      if (patch.semantic) current.semanticScore = Math.max(current.semanticScore, contribution);
+      else current.keywordScore = Math.max(current.keywordScore, contribution);
+      current.score = current.keywordScore + current.semanticScore;
       if (patch.keyword) current.keyword = true;
       if (patch.semantic) current.semantic = true;
       if (patch.chunkId !== undefined && current.chunkId === undefined) current.chunkId = patch.chunkId;
@@ -143,15 +152,19 @@ export class SearchService {
       }
     }
 
-    const ranked = [...candidates.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+    // a result needs one solid reason: it covers the query in words, or it means the same thing
+    const ranked = [...candidates.values()]
+      .filter((c) => c.keyword || c.semantic)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
     const hits = this.toHits(ranked, terms);
     return { hits, tookMs: Math.round(performance.now() - started), semantic };
   }
 
   /**
-   * How much of the query a page covers, 0..1: the share of the query's words it contains, each word
-   * weighted by rarity (IDF), so "稀疏 注意力" outweighs "核心". Words no page contains are left out —
-   * they say nothing about which page fits ("我收藏过一篇…" has a few of those).
+   * How much of the query a page covers, 0..1: the share of the query's ideas it contains, each idea
+   * weighted by rarity (IDF), so "稀疏 注意力" outweighs "核心". Ideas no page contains still count, as
+   * the rarest kind — otherwise "红烧肉怎么做" would be "fully covered" by any page that says 做.
    */
   private coverage(concepts: string[]): (itemId: number) => number {
     const considered = concepts.slice(0, COVERAGE_TERMS);
@@ -165,10 +178,9 @@ export class SearchService {
       ).map((r) => r.id);
       return new Set([...ids, ...chunkIds]);
     });
-    const known = sets.map((set) => (set.size ? Math.log(1 + (total + 1) / (set.size + 1)) : 0));
-    const sum = known.reduce((a, b) => a + b, 0);
-    if (!sum) return () => 0; // the library has none of the query's ideas: keyword hits are coincidental
-    return (itemId) => sets.reduce((acc, set, i) => acc + (set.has(itemId) ? known[i]! : 0), 0) / sum;
+    const weights = sets.map((set) => Math.log(1 + (total + 1) / (set.size + 1)));
+    const sum = weights.reduce((a, b) => a + b, 0);
+    return (itemId) => sets.reduce((acc, set, i) => acc + (set.has(itemId) ? weights[i]! : 0), 0) / sum;
   }
 
   private toHits(ranked: Candidate[], terms: string[]): SearchHit[] {
@@ -180,7 +192,9 @@ export class SearchService {
     return ranked.flatMap((candidate) => {
       const item = items.get(candidate.itemId);
       if (!item) return [];
-      let source = candidate.chunkId !== undefined ? chunks.get(candidate.chunkId)?.text : undefined;
+      const chunk = candidate.chunkId !== undefined ? chunks.get(candidate.chunkId) : undefined;
+      // a card match (title + summary + tags) reads best as the summary
+      let source = chunk && chunk.idx >= 0 ? chunk.text : undefined;
       if (!source) {
         const row = repos.items.getSummaryRow(candidate.itemId);
         source = item.summary ?? parseJson<ItemMeta>(row?.meta, {}).description ?? undefined;

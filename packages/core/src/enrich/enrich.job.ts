@@ -144,7 +144,8 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
         throw jobError;
       }
       applyEnrichment(ctx, row, result, contentHash);
-      if (!row.text) scheduler.schedule('embed', { itemId }); // title-only items: re-index with the new summary
+      // title-only items: re-index with the new summary; others: refresh the card (summary, tags, keywords)
+      scheduler.schedule(row.text ? 'card' : 'embed', { itemId });
       capture.emitItems([itemId]);
     },
     onFailed(job, error) {

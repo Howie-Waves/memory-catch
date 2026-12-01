@@ -3,7 +3,7 @@ import type { TestLlmResponse } from '@memory-catch/contract';
 import { ChatService } from './agent/chat.service';
 import { DEFAULT_CORE_CONFIG, type CoreConfig, type CoreContext } from './context';
 import { openDatabase } from './db/database';
-import { createEmbedHandler } from './embed/embed.job';
+import { createCardHandler, createEmbedHandler } from './embed/embed.job';
 import { createEmbedder } from './embed/factory';
 import { EmbeddingService } from './embed/service';
 import type { Embedder } from './embed/types';
@@ -127,6 +127,7 @@ export function createCore(opts: CoreOptions): Core {
   runner.register(createEnrichHandler({ ctx, llm, settings, capture }));
   runner.register(createSessionNameHandler({ ctx, llm, settings, capture, sessions }));
   runner.register(createEmbedHandler(ctx, embeddings, capture));
+  runner.register(createCardHandler(embeddings));
 
   const requeueEnrichment = (states: string[]) => {
     const ids = repos.items.idsWhere(`enrich_state IN (${states.map(() => '?').join(', ')})`, ...states);
@@ -192,7 +193,10 @@ export function createCore(opts: CoreOptions): Core {
       }
       if (outageFailures.length) logger.info(`重新安排了 ${outageFailures.length} 条之前因连不上模型而失败的后台理解`);
       runner.start();
-      if (embeddings.current) embeddings.reindexMissing();
+      if (embeddings.current) {
+        embeddings.reindexMissing();
+        embeddings.backfillCards();
+      }
     },
     async close() {
       await runner.stop();

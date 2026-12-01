@@ -31,3 +31,14 @@ export function createEmbedHandler(ctx: CoreContext, embeddings: EmbeddingServic
     },
   };
 }
+
+/** Keeps an item's card vector in step with its summary, tags and note. */
+export function createCardHandler(embeddings: EmbeddingService): JobHandler {
+  return {
+    type: 'card',
+    lane: 'embed',
+    async run({ job }) {
+      if (job.item_id !== null) await embeddings.indexCard(job.item_id);
+    },
+  };
+}

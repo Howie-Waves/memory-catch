@@ -38,7 +38,9 @@ export class LocalEmbedder implements Embedder {
   ) {
     this.id = `local:${model}`;
     const e5 = /e5/i.test(model);
-    this.minSimilarity = e5 ? 0.82 : 0.35;
+    // e5, calibrated on real saved pages (zh/en), with and without model summaries: questions with an answer
+    // scored ≥ 0.843 on the right page, questions without one ("红烧肉怎么做", "位置编码") ≤ 0.838
+    this.minSimilarity = e5 ? 0.84 : 0.35;
     this.similarityWindow = e5 ? 0.045 : 0.12;
   }
 

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createTestContext } from '../test/harness';
+import { createTestContext, queuedJobs } from '../test/harness';
 import { captureRequest, htmlTab, SAMPLE_PAGES } from '../test/fixtures';
 import { CaptureService } from '../services/capture.service';
 import { ItemsService } from '../services/items.service';
@@ -160,5 +160,37 @@ describe('keyword coverage', () => {
     expect(hits[0]!.item.id).toBe(pe);
     expect(hits[0]!.matchedBy).toContain('keyword');
     expect(hits.find((h) => h.item.id === misc)?.matchedBy ?? []).not.toContain('keyword');
+  });
+});
+
+describe('item cards', () => {
+  const understand = (id: number, summary: string, tags: string[], keywords: string[]) => {
+    t.repos.items.update(id, { summary, keywords: JSON.stringify(keywords) });
+    t.repos.items.setAiTags(id, tags);
+    t.repos.items.syncFts(id);
+  };
+
+  it('let a Chinese question reach an English page through its Chinese summary', async () => {
+    await setup();
+    understand(ids.sparse, '提出原生可训练的稀疏注意力机制 NSA，兼顾长上下文效率与精度。', ['稀疏注意力', '长上下文'], ['稀疏注意力', 'sparse attention']);
+    await embeddings.indexItem(ids.sparse);
+    const card = t.repos.db.prepare('SELECT id, embedding IS NOT NULL AS embedded FROM chunks WHERE item_id = ? AND idx = -1').get(ids.sparse) as { id: number; embedded: number };
+    expect(card.embedded).toBe(1);
+    expect(t.repos.chunks.forItem(ids.sparse).every((c) => c.idx >= 0)).toBe(true); // passages only
+
+    const vectors = (await embeddings.searchVectors('稀疏注意力 长上下文', { topK: 5 }))!;
+    expect(vectors[0]).toMatchObject({ itemId: ids.sparse, chunkId: card.id });
+    const [hit] = (await search.search({ q: '稀疏注意力 长上下文' })).hits;
+    expect(hit!.item.id).toBe(ids.sparse);
+    expect(hit!.snippet).toContain('提出原生可训练的稀疏注意力机制'); // the summary, not the raw card
+  });
+
+  it('are refreshed when the user edits tags or the note', async () => {
+    await setup();
+    items.patch(ids.webhook, { note: '支付回调验签要用这个' });
+    expect(queuedJobs(t.repos).some((j) => j.type === 'card' && j.item_id === ids.webhook)).toBe(true);
+    await embeddings.indexCard(ids.webhook);
+    const card = t.repos.db.prepare('SELECT text FROM chunks WHERE item_id = ? AND idx = -1').get(ids.webhook) as { text: string };
+    expect(card.text).toContain('支付回调验签要用这个');
   });
 });

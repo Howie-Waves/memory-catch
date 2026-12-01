@@ -72,6 +72,9 @@ export interface ChatDeps {
 }
 
 export class ChatService {
+  /** Assistant messages still being written, by conversation: not in the database until the turn ends. */
+  private readonly live = new Map<string, StoredUi>();
+
   constructor(private readonly deps: ChatDeps) {}
 
   list(): ConversationList {
@@ -109,6 +112,14 @@ export class ChatService {
   applyActionResult(conversationId: string, actionId: string, input: unknown): ActionResultResponse {
     const body = ActionResultRequest.parse(input);
     const { repos } = this.deps.ctx;
+    // confirmed while the assistant is still writing (e.g. right before the side panel closes):
+    // record it on the message in flight, which is saved with it when the turn ends
+    const pending = this.live.get(conversationId)?.actions.find((a) => a.id === actionId);
+    if (pending) {
+      pending.state = body.state;
+      if (body.result) pending.result = body.result;
+      return { action: pending };
+    }
     for (const row of repos.conversations.messages(conversationId)) {
       if (row.role !== 'assistant') continue;
       const ui = parseJson<StoredUi>(row.ui, emptyUi(row));
@@ -185,11 +196,23 @@ export class ChatService {
       error: null,
     };
     emit({ type: 'start', conversationId: conversation.id, userMessageId: userUi.id, assistantMessageId: assistant.id });
+    this.live.set(conversation.id, assistant);
 
     let added: LlmMessage[] | null = null;
     let emittedSomething = false;
+    // what the user has seen so far, kept in case the turn is cut short (client gone, model error)
+    const partial = { text: '', trace: [] as ToolTraceEntry[] };
     const track = (event: Parameters<typeof emit>[0]) => {
       emittedSomething = true;
+      if (event.type === 'text_delta') partial.text += event.delta;
+      else if (event.type === 'narration') {
+        if (partial.text.endsWith(event.text)) partial.text = partial.text.slice(0, partial.text.length - event.text.length).trimEnd();
+        partial.trace.push({ id: `note-${partial.trace.length}`, name: 'note', label: event.text.trim(), ok: true, summary: null });
+      } else if (event.type === 'tool_start') partial.trace.push({ id: event.id, name: event.name, label: event.label, ok: null, summary: null });
+      else if (event.type === 'tool_end') {
+        const entry = partial.trace.find((t) => t.id === event.id);
+        if (entry) Object.assign(entry, { ok: event.ok, summary: event.summary });
+      }
       emit(event);
     };
     const withoutTools = async (client: LlmClient) => {
@@ -249,6 +272,10 @@ export class ChatService {
       if (cited.length) emit({ type: 'citations', items: cited });
       assistant.status = 'complete';
     } catch (error) {
+      // keep what was already shown: the answer so far and the steps taken
+      if (!assistant.text) assistant.text = partial.text.trim();
+      if (!assistant.toolTrace.length) assistant.toolTrace = partial.trace.map((t) => ({ ...t, ok: t.ok ?? false }));
+      assistant.citationIds = this.deps.items.summaries(citedIds(assistant.text)).map((item) => item.id);
       if (signal?.aborted || (error instanceof LlmError && error.code === 'aborted')) {
         assistant.status = 'aborted';
       } else {
@@ -260,6 +287,8 @@ export class ChatService {
       }
     }
 
+    // synchronous from here on: no confirmation can slip in between leaving memory and reaching the database
+    this.live.delete(conversation.id);
     repos.conversations.addMessage({
       id: assistant.id,
       conversation_id: conversation.id,
