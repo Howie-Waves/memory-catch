@@ -7,7 +7,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "smoke": "node ../../scripts/run.mjs tsx scripts/smoke.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",
@@ -18,11 +19,11 @@
     "better-sqlite3": "^13.2.0",
     "linkedom": "^0.18.15",
     "openai": "^7.66.0",
-    "undici": "^8.14.0",
     "unpdf": "^2.2.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0"
+    "@types/better-sqlite3": "^9.6.0",
+    "tsx": "^4.23.15"
   }
 }
