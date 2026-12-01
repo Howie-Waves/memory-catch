@@ -8,8 +8,6 @@ import { OFF_STATUS } from './types';
 import { VectorIndex, type VectorHit } from './vector-index';
 
 const BATCH_SIZE = 16;
-/** Semantic hits must be within this cosine distance of the best hit. */
-const SIMILARITY_WINDOW = 0.15;
 
 export interface VectorSearchProvider {
   /** Returns null when semantic search is unavailable (embeddings off or failing). */
@@ -126,7 +124,7 @@ export class EmbeddingService implements VectorSearchProvider {
       const hits = this.index.search(query, opts);
       const top = hits[0]?.score ?? 0;
       // drop chunks that are not related at all, and long tails far below the best match
-      return hits.filter((hit) => hit.score >= embedder.minSimilarity && hit.score >= top - SIMILARITY_WINDOW);
+      return hits.filter((hit) => hit.score >= embedder.minSimilarity && hit.score >= top - embedder.similarityWindow);
     } catch (error) {
       this.ctx.logger.warn('语义检索不可用，已退回关键词检索', error);
       return null;

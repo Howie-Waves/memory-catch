@@ -11,6 +11,8 @@ export interface Embedder {
    * Embedding models differ a lot in their similarity range, so this is per model.
    */
   readonly minSimilarity: number;
+  /** Semantic hits must be within this distance of the best hit (filters the long tail). */
+  readonly similarityWindow: number;
   /** Returns L2-normalised vectors, one per input. */
   embed(texts: string[], kind: EmbedKind): Promise<Float32Array[]>;
   status(): EmbedderStatus;

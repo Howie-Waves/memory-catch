@@ -135,3 +135,5 @@ export type ActionResultRequest = z.infer<typeof ActionResultRequest>;
 
 export const ActionResultResponse = z.object({ action: AgentAction });
 export type ActionResultResponse = z.infer<typeof ActionResultResponse>;
+
+export type ActionResultRequestInput = z.input<typeof ActionResultRequest>;

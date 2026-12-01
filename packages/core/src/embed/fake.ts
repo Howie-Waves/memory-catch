@@ -19,6 +19,7 @@ export class FakeEmbedder implements Embedder {
   readonly mode = 'fake' as const;
   readonly id: string;
   readonly minSimilarity = 0.12;
+  readonly similarityWindow = 0.15;
 
   constructor(
     private readonly dims = 256,

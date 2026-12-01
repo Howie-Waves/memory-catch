@@ -148,3 +148,6 @@ export const Facets = z.object({
   domains: z.array(z.object({ domain: z.string(), count: z.number().int() })),
 });
 export type Facets = z.infer<typeof Facets>;
+
+export type ListItemsQueryInput = z.input<typeof ListItemsQuery>;
+export type SearchQueryInput = z.input<typeof SearchQuery>;

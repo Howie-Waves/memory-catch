@@ -41,3 +41,5 @@ export const PatchSessionRequest = z.object({
   name: z.string().trim().min(1).max(200),
 });
 export type PatchSessionRequest = z.infer<typeof PatchSessionRequest>;
+
+export type ListSessionsQueryInput = z.input<typeof ListSessionsQuery>;

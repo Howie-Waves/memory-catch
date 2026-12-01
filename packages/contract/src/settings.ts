@@ -114,3 +114,7 @@ export type ListModelsResponse = z.infer<typeof ListModelsResponse>;
 
 export const ReindexResponse = z.object({ queued: z.number().int() });
 export type ReindexResponse = z.infer<typeof ReindexResponse>;
+
+export type SettingsUpdateInput = z.input<typeof SettingsUpdate>;
+export type TestLlmRequestInput = z.input<typeof TestLlmRequest>;
+export type ListModelsRequestInput = z.input<typeof ListModelsRequest>;
