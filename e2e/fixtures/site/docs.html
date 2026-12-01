@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Check the webhook signatures | Payments Docs</title>
+  <meta property="og:site_name" content="Payments Docs" />
+</head>
+<body>
+  <main>
+    <h1>Check the webhook signatures</h1>
+    <p>We sign the webhook events we send to your endpoints by including a signature in each event's Signature header. This allows you to verify that the events were sent by us, not by a third party.</p>
+    <p>Before you can verify signatures, retrieve your endpoint's secret from the dashboard. Compute an HMAC with the SHA-256 hash function using the endpoint's signing secret as the key, then compare it with the signature in the header.</p>
+    <p>To prevent replay attacks, reject events whose timestamp is too far from the current time.</p>
+  </main>
+</body>
+</html>

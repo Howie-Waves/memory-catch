@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Native Sparse Attention explained | ML Notes</title>
+  <meta property="og:site_name" content="ML Notes" />
+  <meta name="description" content="How natively trainable sparse attention makes long-context models efficient." />
+</head>
+<body>
+  <nav><a href="/">Home</a> · <a href="/archive">Archive</a></nav>
+  <article>
+    <h1>Native Sparse Attention explained</h1>
+    <p>Long-context modeling is crucial for next-generation language models, yet the cost of standard attention grows quadratically with sequence length. Sparse attention offers a promising direction for improving efficiency while keeping model quality.</p>
+    <p>NSA combines coarse-grained token compression with fine-grained token selection. The hierarchical sparse strategy preserves global context awareness and local precision at the same time, and its kernels are aligned with modern GPU hardware.</p>
+    <p>In our reading, the most interesting result is that models pretrained with sparse attention match or beat full attention on long-context benchmarks while decoding several times faster.</p>
+  </article>
+  <footer>© 2026 ML Notes</footer>
+</body>
+</html>

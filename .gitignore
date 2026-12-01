@@ -9,3 +9,4 @@ playwright-report/
 e2e/.tmp/
 *.tsbuildinfo
 .demo-data/
+e2e/.tmp/

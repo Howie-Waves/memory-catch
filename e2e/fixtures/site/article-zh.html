@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>Rust 异步编程入门：Future、async/await 与 Tokio</title>
+</head>
+<body>
+  <article>
+    <h1>Rust 异步编程入门</h1>
+    <p>本文介绍 Rust 的异步编程模型。Future 是惰性的，只有被执行器轮询时才会推进。async/await 语法让异步代码看起来像同步代码，编译器会把 async 函数转换成状态机。</p>
+    <p>Tokio 是最常用的异步运行时，提供任务调度、定时器和网络 IO。理解 Pin 与 Waker 是掌握异步 Rust 的关键：Waker 负责在 IO 就绪时唤醒任务，Pin 保证自引用的 Future 不会被移动。</p>
+    <p>实践中要注意不要在异步任务里执行阻塞操作，需要时使用 spawn_blocking 把阻塞工作交给专门的线程池。</p>
+  </article>
+</body>
+</html>
