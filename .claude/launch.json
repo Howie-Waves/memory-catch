@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "memory-catch-demo",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["start:demo"],
+      "port": 7749
+    }
+  ]
+}

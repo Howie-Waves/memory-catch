@@ -1,0 +1,85 @@
+@import 'tailwindcss';
+@import './theme/tokens.css';
+
+/* Map design tokens into Tailwind utilities (bg-surface, text-muted, border-border, …). */
+@theme inline {
+  --font-sans: var(--mc-font-sans);
+  --font-mono: var(--mc-font-mono);
+  --color-bg: var(--mc-bg);
+  --color-surface: var(--mc-surface);
+  --color-surface-2: var(--mc-surface-2);
+  --color-surface-3: var(--mc-surface-3);
+  --color-border: var(--mc-border);
+  --color-border-strong: var(--mc-border-strong);
+  --color-text: var(--mc-text);
+  --color-muted: var(--mc-text-muted);
+  --color-subtle: var(--mc-text-subtle);
+  --color-accent: var(--mc-accent);
+  --color-accent-hover: var(--mc-accent-hover);
+  --color-accent-soft: var(--mc-accent-soft);
+  --color-accent-ink: var(--mc-accent-ink);
+  --color-accent-text: var(--mc-accent-text);
+  --color-success: var(--mc-success);
+  --color-success-soft: var(--mc-success-soft);
+  --color-warning: var(--mc-warning);
+  --color-warning-soft: var(--mc-warning-soft);
+  --color-danger: var(--mc-danger);
+  --color-danger-soft: var(--mc-danger-soft);
+  --color-highlight: var(--mc-highlight);
+  --radius-sm: var(--mc-radius-sm);
+  --radius-md: var(--mc-radius);
+  --radius-lg: var(--mc-radius-lg);
+  --shadow-card: var(--mc-shadow);
+  --shadow-pop: var(--mc-shadow-lg);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--mc-bg);
+    color: var(--mc-text);
+    font-family: var(--mc-font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--mc-accent-soft);
+  }
+  mark {
+    background: var(--mc-highlight);
+    color: inherit;
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes mc-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.mc-caret::after {
+  content: '▍';
+  margin-left: 1px;
+  color: var(--mc-accent);
+  animation: mc-caret 1s steps(1) infinite;
+}

@@ -38,7 +38,7 @@ export function extractArticle(doc: Document, opts: ExtractOptions = {}): Extrac
   const minChars = opts.minArticleChars ?? 200;
   const { title: metaTitle, lang: metaLang, ...meta } = readMeta(doc);
 
-  let article: ReturnType<Readability['parse']> = null;
+  let article: ReturnType<Readability['parse']>;
   try {
     const clone = doc.cloneNode(true) as Document;
     article = new Readability(clone, { charThreshold: minChars }).parse();
