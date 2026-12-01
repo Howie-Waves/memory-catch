@@ -212,6 +212,9 @@ describe('web hosting', () => {
 
     const home = await call('/');
     expect(home.status).toBe(200);
+    // the extension side panel embeds the UI with a cross-site navigation (no Origin header)
+    expect((await call('/?surface=sidepanel', { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'iframe' } })).status).toBe(200);
+    expect((await call('/api/v1/export', { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
     expect(home.headers.get('content-security-policy')).toContain("frame-ancestors 'self' chrome-extension:");
     const asset = await call('/assets/app-abc123.js');
     expect(asset.headers.get('cache-control')).toContain('immutable');

@@ -34,7 +34,10 @@ export function securityMiddleware(opts: SecurityOptions): MiddlewareHandler {
     const origin = c.req.header('origin');
     const originAllowed = origin ? isAllowedOrigin(origin, opts.port, opts.extraOrigins) : false;
     if (origin && !originAllowed) return c.json(err('forbidden', '来源不被允许'), 403);
-    if (!origin && c.req.header('sec-fetch-site') === 'cross-site') return c.json(err('forbidden', '来源不被允许'), 403);
+    // Cross-site requests without an Origin (e.g. <img src> or links from other sites) may not touch the API.
+    // Loading the UI itself is fine: the extension's side panel embeds it with exactly such a request.
+    const isApi = c.req.path.startsWith('/api/');
+    if (isApi && !origin && c.req.header('sec-fetch-site') === 'cross-site') return c.json(err('forbidden', '来源不被允许'), 403);
 
     const method = c.req.method;
     if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
