@@ -209,6 +209,7 @@ export const zhCN = {
   'settings.about.shortcuts': '快捷键',
   'settings.about.shortcutTab': '收纳当前标签页',
   'settings.about.shortcutWindow': '收纳当前窗口',
+  'settings.about.shortcutPanel': '打开侧边栏对话',
   'settings.language': '界面语言',
   'settings.theme': '外观',
   'settings.theme.system': '跟随系统',

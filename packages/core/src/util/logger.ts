@@ -17,12 +17,21 @@ export function redact(text: string): string {
     .replace(/("?(?:api[_-]?key|authorization|x-api-key)"?\s*[:=]\s*"?)[^",\s}]+/gi, '$1***');
 }
 
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Local time, like the user's clock. A log file (e.g. the background service's) spans days, so it gets the date too. */
+function timestamp(withDate: boolean): string {
+  const now = new Date();
+  const time = now.toTimeString().slice(0, 8);
+  return withDate ? `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${time}` : time;
+}
+
 export function createLogger(level: LogLevel = 'info'): Logger {
   const threshold = ORDER[level];
+  const withDate = typeof process !== 'undefined' && !process.stdout?.isTTY;
   const write = (lvl: Exclude<LogLevel, 'silent'>, message: string, extra?: unknown) => {
     if (ORDER[lvl] < threshold) return;
-    const time = new Date().toISOString().slice(11, 19);
-    let line = `[${time}] ${lvl.toUpperCase().padEnd(5)} ${message}`;
+    let line = `[${timestamp(withDate)}] ${lvl.toUpperCase().padEnd(5)} ${message}`;
     if (extra !== undefined) {
       const detail = extra instanceof Error ? extra.message : typeof extra === 'string' ? extra : JSON.stringify(extra);
       line += ` ${detail}`;

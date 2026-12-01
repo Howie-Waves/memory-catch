@@ -210,6 +210,7 @@ export const en: Record<MessageKey, string> = {
   'settings.about.shortcuts': 'Shortcuts',
   'settings.about.shortcutTab': 'Catch current tab',
   'settings.about.shortcutWindow': 'Catch current window',
+  'settings.about.shortcutPanel': 'Open the side panel',
   'settings.language': 'Language',
   'settings.theme': 'Appearance',
   'settings.theme.system': 'System',

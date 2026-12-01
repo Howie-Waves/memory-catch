@@ -12,7 +12,7 @@ Memory-Catch 是一个对话式浏览器标签页收纳与检索 Agent。它把�
 
 ## 功能
 
-- **一键收纳**：可以收当前标签页、整个窗口，或闲置超过 N 小时的标签页（快捷键 `Alt+Shift+S` / `Alt+Shift+W`，也可以用右键菜单）。
+- **一键收纳**：可以收当前标签页、整个窗口，或闲置超过 N 小时的标签页（快捷键 `Alt+Shift+S` / `Alt+Shift+W`，也可以用右键菜单）。`Alt+Shift+M` 打开侧边栏。
 - **对话式收纳**：在侧边栏说"把和论文无关的标签都收起来"，助手会挑出候选标签页，你确认后再执行。
 - **抓的是你看到的正文**：
   - 用 Readability 抽取正文，支持登录后的页面和前端渲染的页面。
@@ -80,6 +80,16 @@ pnpm seed:demo
 ```bash
 pnpm smoke
 ```
+
+**6. 登录后自动启动（macOS，可选）**
+
+让服务常驻后台：登录时自动启动，意外退出会自动重启，日志在 `~/.memory-catch/logs/server.log`。
+
+```bash
+pnpm service:install
+```
+
+查看状态用 `pnpm service:status`，取消用 `pnpm service:uninstall`。更新代码后重新 `pnpm build`，再运行一次 `pnpm service:install`。
 
 ## 开发
 

@@ -4,25 +4,70 @@
   "description": "放心关掉标签页，想要时说一句话就能找回来。一键收纳标签页，用对话找回。",
   "version": "0.1.0",
   "minimum_chrome_version": "121",
-  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "Memory-Catch",
     "default_popup": "popup/popup.html",
-    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   },
-  "background": { "service_worker": "background.js", "type": "module" },
-  "side_panel": { "default_path": "sidepanel/sidepanel.html" },
-  "permissions": ["tabs", "tabGroups", "scripting", "storage", "unlimitedStorage", "contextMenus", "sidePanel", "alarms"],
-  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/sidepanel.html"
+  },
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "storage",
+    "unlimitedStorage",
+    "contextMenus",
+    "sidePanel",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
   "content_scripts": [
     {
-      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
-      "js": ["content/bridge.js"],
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content/bridge.js"
+      ],
       "run_at": "document_start"
     }
   ],
   "commands": {
-    "catch-tab": { "suggested_key": { "default": "Alt+Shift+S" }, "description": "收纳当前标签页" },
-    "catch-window": { "suggested_key": { "default": "Alt+Shift+W" }, "description": "收纳当前窗口的全部标签页" }
+    "catch-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "收纳当前标签页"
+    },
+    "catch-window": {
+      "suggested_key": {
+        "default": "Alt+Shift+W"
+      },
+      "description": "收纳当前窗口的全部标签页"
+    },
+    "open-side-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+M"
+      },
+      "description": "打开 Memory-Catch 侧边栏"
+    }
   }
 }

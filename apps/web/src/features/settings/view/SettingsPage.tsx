@@ -270,6 +270,9 @@ export function SettingsPage() {
             <span>
               <Kbd>Alt</Kbd>+<Kbd>Shift</Kbd>+<Kbd>W</Kbd> {t('settings.about.shortcutWindow')}
             </span>
+            <span>
+              <Kbd>Alt</Kbd>+<Kbd>Shift</Kbd>+<Kbd>M</Kbd> {t('settings.about.shortcutPanel')}
+            </span>
           </dd>
           <dt className="text-muted">API</dt>
           <dd>

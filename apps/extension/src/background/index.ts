@@ -79,7 +79,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === FLUSH_ALARM) void engine.flushPending();
 });
 
-chrome.commands.onCommand.addListener((command) => {
+chrome.commands.onCommand.addListener((command, tab) => {
+  // sidePanel.open must run within the shortcut's user gesture, before any await
+  if (command === 'open-side-panel' && tab?.windowId !== undefined) void chrome.sidePanel.open({ windowId: tab.windowId });
   if (command === 'catch-tab') void catchFromShortcut('tab');
   if (command === 'catch-window') void catchFromShortcut('window');
 });

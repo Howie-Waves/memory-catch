@@ -38,7 +38,7 @@ async function openFixturesBeside(page: Page, files: string[]): Promise<number> 
         const tab = await chrome.tabs.create({ windowId, url, active: false });
         // wait until the page has loaded so its content can be read
         await new Promise<void>((resolve) => {
-          const listener = (id: number, info: chrome.tabs.TabChangeInfo) => {
+          const listener = (id: number, info: chrome.tabs.OnUpdatedInfo) => {
             if (id === tab.id && info.status === 'complete') {
               chrome.tabs.onUpdated.removeListener(listener);
               resolve();
