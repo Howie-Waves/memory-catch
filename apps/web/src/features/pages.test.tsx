@@ -121,7 +121,8 @@ describe('SettingsPage', () => {
       outputLanguage: 'zh',
     },
     embedding: { mode: 'local', localModel: 'Xenova/multilingual-e5-small', openai: null },
-    runtime: { dataDir: '/Users/me/.memory-catch', version: '0.1.0', fakeLlm: false },
+    capture: { autoRemember: true, dwellSeconds: 20, understandAuto: false, syncHistory: true, excludedDomains: ['mail.google.com'] },
+    runtime: { dataDir: '/Users/me/.memory-catch', version: '0.1.0', fakeLlm: false, extensionDir: '/Users/me/memory-catch/apps/extension/dist' },
   };
 
   it('never shows the stored key and keeps it when saving without a new one', async () => {

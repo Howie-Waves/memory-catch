@@ -19,6 +19,7 @@ import { parseJson, type MessageRow } from '../repo/rows';
 import type { SearchService } from '../search/search.service';
 import type { ItemsService } from '../services/items.service';
 import type { SessionsService } from '../services/sessions.service';
+import type { HistoryService } from '../services/history.service';
 import { toIso } from '../util/clock';
 import { AppError, errorMessage, notFound } from '../util/errors';
 import { newId } from '../util/ids';
@@ -69,6 +70,7 @@ export interface ChatDeps {
   search: SearchService;
   items: ItemsService;
   sessions: SessionsService;
+  history: HistoryService;
 }
 
 export class ChatService {
@@ -161,6 +163,8 @@ export class ChatService {
       openTabs: tabs,
       tabsUnchanged: Boolean(tabs && conversation.tabs_hash === tabsHash),
       actionNotes: previousActionNotes(rows),
+      extension: request.context?.extension,
+      library: { items: repos.items.countByStatus().total, historyPages: repos.history.count() },
     })}\n\n${request.message}`;
 
     const userUi: StoredUi = {
@@ -247,6 +251,7 @@ export class ChatService {
             items: this.deps.items,
             sessions: this.deps.sessions,
             openTabs: tabs,
+            history: this.deps.history,
             proposeAction: (action) => {
               assistant.actions.push(action);
               emit({ type: 'action', action });

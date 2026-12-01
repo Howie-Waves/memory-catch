@@ -55,7 +55,7 @@ export function ItemRow({
               {t(m === 'semantic' ? 'search.semantic' : 'search.keyword')}
             </Badge>
           ))}
-          <ProcessingBadge processing={item.processing} />
+          <ProcessingBadge processing={item.processing} origin={item.origin} />
         </div>
         {!compact && description && <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-muted">{description}</p>}
         {!compact && item.tags.length > 0 && (

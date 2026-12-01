@@ -24,7 +24,7 @@ export function useChat(conversationId: string | undefined, opts: UseChatOptions
   const api = useApi();
   const client = useQueryClient();
   const surface = useSurface();
-  const { bridge, available } = useBridge();
+  const { bridge, available, checked } = useBridge();
   const openItems = useOpenItems();
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   const stateRef = useRef<ChatState>(state);
@@ -74,7 +74,12 @@ export function useChat(conversationId: string | undefined, opts: UseChatOptions
           {
             conversationId: existing ?? undefined,
             message,
-            context: { surface, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, openTabs },
+            context: {
+              surface,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              openTabs,
+              ...(checked ? { extension: available ? ('connected' as const) : ('missing' as const) } : {}),
+            },
           },
           { signal: controller.signal },
         );
@@ -94,7 +99,7 @@ export function useChat(conversationId: string | undefined, opts: UseChatOptions
         void client.invalidateQueries({ queryKey: qk.conversations });
       }
     },
-    [api, client, readOpenTabs, surface],
+    [api, client, readOpenTabs, surface, available, checked],
   );
 
   const stop = useCallback(() => {
@@ -115,9 +120,10 @@ export function useChat(conversationId: string | undefined, opts: UseChatOptions
   const runOpenAction = useCallback(
     async (action: OpenItemsAction): Promise<number> => {
       const known = new Map(stateRef.current.messages.flatMap((m) => m.citations).map((c) => [c.id, c.url]));
-      const targets = await Promise.all(
-        action.itemIds.map(async (id) => ({ id, url: known.get(id) ?? (await api.getItem(id)).url })),
-      );
+      const targets = [
+        ...(await Promise.all(action.itemIds.map(async (id) => ({ id, url: known.get(id) ?? (await api.getItem(id)).url })))),
+        ...(action.pages ?? []).map((page) => ({ url: page.url })),
+      ];
       const opened = await openItems(targets, { groupTitle: action.groupTitle });
       await report(action, 'done', `已打开 ${opened} 个页面`);
       return opened;

@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Database, Download, FileJson, Info, Palette, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Database, Download, Eye, FileJson, Info, Palette, Search, Sparkles, Trash2 } from 'lucide-react';
 import type { EmbeddingMode, OutputLanguage } from '@memory-catch/contract';
 import { useMaintenance, useSettings, useUpdateSettings } from '../model/useSettings';
 import { useHealth } from '../../system/model/useSystem';
 import { useBridge } from '../../../shared/bridge/BridgeProvider';
-import { Button, Card, Dialog, Field, Input, Kbd, Select, Skeleton, Switch, useToast } from '../../../shared/ui';
+import { Button, Card, Dialog, Field, Input, Kbd, Select, Skeleton, Switch, Textarea, useToast } from '../../../shared/ui';
 import { useI18n } from '../../../shared/i18n';
 import { applyTheme, loadTheme, type ThemePreference } from '../../../shared/lib/theme';
 import { EndpointForm } from './EndpointForm';
@@ -99,6 +99,69 @@ function EmbeddingSection() {
             onClick={() => reindex.mutate(undefined, { onSuccess: (r) => toast.success(t('settings.embedding.reindexed', { n: r.queued })) })}
           >
             {t('settings.embedding.reindex')}
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function RememberSection() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const { data: settings } = useSettings();
+  const update = useUpdateSettings();
+  const [domains, setDomains] = useState('');
+  const [dwell, setDwell] = useState('20');
+  useEffect(() => {
+    if (!settings) return;
+    setDomains(settings.capture.excludedDomains.join('\n'));
+    setDwell(String(settings.capture.dwellSeconds));
+  }, [settings]);
+  if (!settings) return null;
+  const capture = settings.capture;
+  const saved = { onSuccess: () => toast.success(t('settings.saved')), onError: (e: Error) => toast.error(e.message) };
+  const set = (patch: Partial<typeof capture>) => update.mutate({ capture: patch }, saved);
+  return (
+    <Section icon={<Eye size={18} />} title={t('settings.remember')} description={t('settings.remember.desc')}>
+      <div className="flex flex-col gap-4">
+        <Switch checked={capture.autoRemember} onChange={(on) => set({ autoRemember: on })} label={t('settings.remember.auto')} />
+        {capture.autoRemember && (
+          <div className="ml-11 flex items-center gap-2 text-[13px] text-muted">
+            {t('settings.remember.dwellBefore')}
+            <Input
+              type="number"
+              min={3}
+              max={600}
+              value={dwell}
+              onChange={(e) => setDwell(e.target.value)}
+              onBlur={() => {
+                const n = Math.round(Number(dwell));
+                if (Number.isFinite(n) && n >= 3 && n <= 600 && n !== capture.dwellSeconds) set({ dwellSeconds: n });
+              }}
+              className="w-20"
+              aria-label={t('settings.remember.dwellBefore')}
+            />
+            {t('settings.remember.dwellAfter')}
+          </div>
+        )}
+        <Switch checked={capture.syncHistory} onChange={(on) => set({ syncHistory: on })} label={t('settings.remember.history')} />
+        <Switch checked={capture.understandAuto} onChange={(on) => set({ understandAuto: on })} label={t('settings.remember.understand')} />
+        <Field label={t('settings.remember.excluded')} hint={t('settings.remember.excludedHint')}>
+          <Textarea
+            rows={4}
+            value={domains}
+            onChange={(e) => setDomains(e.target.value)}
+            spellCheck={false}
+            className="font-mono text-xs"
+          />
+        </Field>
+        <div>
+          <Button
+            loading={update.isPending}
+            onClick={() => set({ excludedDomains: domains.split(/[\s,，]+/).map((d) => d.trim()).filter(Boolean) })}
+          >
+            {t('settings.remember.saveExcluded')}
           </Button>
         </div>
       </div>
@@ -254,6 +317,7 @@ export function SettingsPage() {
         <UsageTable />
       </Section>
 
+      <RememberSection />
       <EmbeddingSection />
       <AppearanceSection />
       <DataSection />

@@ -1,5 +1,6 @@
 import {
   CaptureRequest,
+  isAutoExcluded,
   type CaptureRequestInput,
   type CaptureResponse,
   type CaptureResult,
@@ -70,7 +71,11 @@ function cleanFavicon(url: string | undefined): string | null {
 
 
 export class CaptureService {
-  constructor(private readonly ctx: CoreContext) {}
+  constructor(
+    private readonly ctx: CoreContext,
+    /** Settings for pages remembered automatically (excluded sites); omitted in narrow unit tests. */
+    private readonly captureSettings: () => { excludedDomains: readonly string[] } = () => ({ excludedDomains: [] }),
+  ) {}
 
   /** Stores a batch of tabs in one transaction. Safe to retry with the same clientSessionKey. */
   capture(input: CaptureRequestInput): CaptureResponse {
@@ -90,12 +95,13 @@ export class CaptureService {
           client_session_key: request.clientSessionKey,
           created_at: now,
         });
-      const results = request.tabs.map((tab, index) => this.captureTab(tab, index, sessionId, now, touched));
+      const results = request.tabs.map((tab, index) => this.captureTab(tab, index, sessionId, now, touched, request.source === 'auto'));
       return { sessionId, results };
     })();
 
     const session = repos.sessions.get(response.sessionId);
-    if (session && session.name_source === 'none' && session.item_count >= 2) {
+    // a day of automatically remembered pages is named by its date, not by the model
+    if (session && session.name_source === 'none' && session.item_count >= 2 && request.source !== 'auto') {
       scheduler.schedule('name_session', { sessionId: response.sessionId, delayMs: 15_000 });
     }
     this.emitItems([...touched]);
@@ -103,18 +109,29 @@ export class CaptureService {
     return response;
   }
 
-  private captureTab(tab: CaptureTab, index: number, sessionId: number, now: number, touched: Set<number>): CaptureResult {
+  private captureTab(tab: CaptureTab, index: number, sessionId: number, now: number, touched: Set<number>, auto: boolean): CaptureResult {
     if (!isCapturableUrl(tab.url)) {
       return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'restricted' };
     }
     if (this.isSelf(tab.url)) {
       return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'self' };
     }
+    if (auto && isAutoExcluded(tab.url, this.captureSettings().excludedDomains)) {
+      return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'excluded' };
+    }
     const { repos } = this.ctx;
     const { urlKey, domain } = normalizeUrl(tab.url);
     const prepared = this.prepare(tab);
     const existing = repos.items.findByUrlKey(urlKey);
-    const itemId = existing ? this.updateExisting(existing, tab, prepared, sessionId, now) : this.insertNew(tab, prepared, urlKey, domain, sessionId, now);
+    if (existing && auto) {
+      // read again: note the visit for pages remembered before; never touch pages the user saved on purpose
+      if (existing.origin === 'auto' && repos.captures.insertIfAbsent(existing.id, sessionId, now, tab.tabMeta)) {
+        repos.items.update(existing.id, { last_captured_at: now, last_session_id: sessionId, updated_at: now });
+        touched.add(existing.id);
+      }
+      return { index, itemId: existing.id, status: 'updated', needsPdfUpload: false };
+    }
+    const itemId = existing ? this.updateExisting(existing, tab, prepared, sessionId, now) : this.insertNew(tab, prepared, urlKey, domain, sessionId, now, auto);
     touched.add(itemId);
     const row = repos.items.getSummaryRow(itemId)!;
     return {
@@ -166,6 +183,7 @@ export class CaptureService {
     domain: string,
     sessionId: number,
     now: number,
+    auto: boolean,
   ): number {
     const { repos } = this.ctx;
     const cleaned = cleanTitle(tab.title || prepared.title || '', prepared.meta.siteName);
@@ -190,6 +208,7 @@ export class CaptureService {
       content_source: prepared.source,
       note: tab.note?.trim() || null,
       status: 'active',
+      origin: auto ? 'auto' : 'manual',
       extract_state: prepared.extractState,
       enrich_state: 'pending',
       embed_state: 'pending',
@@ -228,6 +247,9 @@ export class CaptureService {
     const favicon = cleanFavicon(tab.favIconUrl);
     if (favicon) patch.favicon_url = favicon;
     if (existing.status === 'archived') patch.status = 'active';
+    // a page remembered automatically and now saved on purpose: it becomes a regular saved item
+    const promoted = existing.origin === 'auto';
+    if (promoted) patch.origin = 'manual';
     if (tab.note?.trim()) {
       patch.note = existing.note ? `${existing.note}\n${tab.note.trim()}` : tab.note.trim();
     }
@@ -273,6 +295,10 @@ export class CaptureService {
 
     if (textChanged) this.scheduleFor(id, prepared, true);
     else if (!existing.text_hash && (prepared.needsPdf || prepared.needsFetch)) this.scheduleFor(id, prepared, false);
+    else if (promoted && existing.enrich_state === 'skipped') {
+      repos.items.update(id, { enrich_state: 'pending' });
+      this.ctx.scheduler.schedule('enrich', { itemId: id });
+    }
     // the extension normally uploads the PDF; if it can't, the server fetches it
     if (pdfJoinsPage) this.ctx.scheduler.schedule('extract', { itemId: id, payload: { mode: 'pdf_fulltext', url: tab.url }, delayMs: PDF_UPLOAD_GRACE_MS });
     else this.scheduleFullPaper(id);

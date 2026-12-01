@@ -28,6 +28,7 @@ export function itemRow(overrides: Partial<NewItemRow> = {}): NewItemRow {
     content_source: 'extension',
     note: null,
     status: 'active',
+    origin: 'manual',
     extract_state: 'done',
     enrich_state: 'pending',
     embed_state: 'pending',

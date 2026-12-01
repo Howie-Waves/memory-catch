@@ -165,6 +165,29 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 3,
+    sql: `
+      -- 'auto': remembered while the user read the page; 'manual': caught on purpose
+      ALTER TABLE items ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual';
+
+      -- a mirror of the browser history (titles and links only), for finding pages that were never saved
+      CREATE TABLE history (
+        id INTEGER PRIMARY KEY,
+        url_key TEXT NOT NULL UNIQUE,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        last_visit_at INTEGER NOT NULL,
+        visit_count INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX history_last_visit ON history (last_visit_at);
+      CREATE VIRTUAL TABLE history_fts USING fts5(title, url, ${FTS_TOKENIZER});
+      CREATE TRIGGER history_fts_delete AFTER DELETE ON history BEGIN
+        DELETE FROM history_fts WHERE rowid = old.id;
+      END;
+    `,
+  },
 ];
 
 export function migrate(db: Db): number[] {

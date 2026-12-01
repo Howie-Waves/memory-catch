@@ -12,6 +12,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["start:demo"],
       "port": 7749
+    },
+    {
+      "name": "memory-catch-demo-side",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["MEMORY_CATCH_PORT=17760", "node", "scripts/start.mjs", "--demo"],
+      "port": 17760
     }
   ]
 }

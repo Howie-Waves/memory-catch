@@ -25,6 +25,8 @@ export const ChatContext = z.object({
   surface: ChatSurface.default('app'),
   timezone: z.string().max(64).optional(),
   openTabs: z.array(OpenTab).max(500).optional(),
+  /** Whether the browser extension answered: without it nothing is remembered and tabs cannot be read. */
+  extension: z.enum(['connected', 'missing']).optional(),
 });
 export type ChatContext = z.infer<typeof ChatContext>;
 
@@ -42,7 +44,10 @@ export type ActionState = z.infer<typeof ActionState>;
 export const OpenItemsAction = z.object({
   id: z.string(),
   type: z.literal('open_items'),
-  itemIds: z.array(z.number().int()).min(1),
+  /** Saved items to reopen (may be empty when only history pages are proposed). */
+  itemIds: z.array(z.number().int()),
+  /** Pages found in the browser history that are not in the library. */
+  pages: z.array(z.object({ url: z.string(), title: z.string() })).max(20).optional(),
   groupTitle: z.string().optional(),
   reason: z.string().optional(),
   state: ActionState,

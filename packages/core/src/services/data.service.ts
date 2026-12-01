@@ -39,7 +39,7 @@ export class DataService {
   wipe(): void {
     const { repos } = this.ctx;
     repos.db.transaction(() => {
-      repos.db.exec('DELETE FROM jobs; DELETE FROM items; DELETE FROM sessions; DELETE FROM conversations;');
+      repos.db.exec('DELETE FROM jobs; DELETE FROM items; DELETE FROM sessions; DELETE FROM conversations; DELETE FROM history;');
     })();
     this.embeddings.reload();
     this.ctx.bus.emit({ type: 'jobs.status', jobs: repos.jobs.status() });

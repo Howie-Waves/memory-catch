@@ -12,6 +12,8 @@ export interface ServerConfig {
   dataDir: string;
   /** Built web UI to serve; null = API only. */
   webDir: string | null;
+  /** The built browser extension, for the install guide. */
+  extensionDir: string | null;
   /** Allow the Vite dev server origin. */
   dev: boolean;
   fakeLlm: boolean;
@@ -26,6 +28,11 @@ function defaultWebDir(): string | null {
   return existsSync(join(candidate, 'index.html')) ? candidate : null;
 }
 
+function defaultExtensionDir(): string | null {
+  const candidate = fileURLToPath(new URL('../../extension/dist', import.meta.url));
+  return existsSync(join(candidate, 'manifest.json')) ? candidate.replace(/\/$/, '') : null;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const port = Number(env.MEMORY_CATCH_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`MEMORY_CATCH_PORT 不是有效端口：${env.MEMORY_CATCH_PORT}`);
@@ -35,6 +42,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port,
     dataDir: resolve(env.MEMORY_CATCH_HOME ?? join(homedir(), '.memory-catch')),
     webDir: env.MEMORY_CATCH_WEB_DIR ? resolve(env.MEMORY_CATCH_WEB_DIR) : defaultWebDir(),
+    extensionDir: defaultExtensionDir(),
     dev: env.MEMORY_CATCH_DEV === '1',
     fakeLlm: env.MEMORY_CATCH_FAKE_LLM === '1',
     logLevel: (env.MEMORY_CATCH_LOG_LEVEL as LogLevel | undefined) ?? 'info',

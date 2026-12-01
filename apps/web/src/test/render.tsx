@@ -45,6 +45,7 @@ export function makeItem(id: number, overrides: Partial<ItemSummary> = {}): Item
     tags: ['rust'],
     note: null,
     status: 'active',
+    origin: 'manual',
     lang: 'zh',
     wordCount: 100,
     contentSource: 'extension',

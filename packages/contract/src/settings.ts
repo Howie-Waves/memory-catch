@@ -32,6 +32,21 @@ export type EmbeddingMode = z.infer<typeof EmbeddingMode>;
 export const OutputLanguage = z.enum(['zh', 'en']);
 export type OutputLanguage = z.infer<typeof OutputLanguage>;
 
+/** What Memory-Catch remembers on its own, and what it never touches. */
+export const CaptureSettings = z.object({
+  /** Remember pages the user reads for at least `dwellSeconds`, without a click. */
+  autoRemember: z.boolean(),
+  dwellSeconds: z.number().int().min(3).max(600),
+  /** Let the model summarise automatically remembered pages too (costs tokens; off by default). */
+  understandAuto: z.boolean(),
+  /** Mirror the browser history (titles and links only) so the assistant can find pages that were never saved. */
+  syncHistory: z.boolean(),
+  /** Sites never remembered or synced, e.g. "mail.google.com" or "bank.com" (subdomains included). */
+  excludedDomains: z.array(z.string().max(200)).max(500),
+});
+export type CaptureSettings = z.infer<typeof CaptureSettings>;
+
+
 export const EmbeddingEndpointPublic = z.object({
   baseUrl: z.string(),
   model: z.string(),
@@ -52,11 +67,14 @@ export const Settings = z.object({
     localModel: z.string(),
     openai: EmbeddingEndpointPublic.nullable(),
   }),
+  capture: CaptureSettings,
   runtime: z.object({
     dataDir: z.string(),
     version: z.string(),
     /** True when the server runs with the deterministic fake model (tests / demo). */
     fakeLlm: z.boolean(),
+    /** The built browser extension ("load unpacked" this folder), when it exists next to the server. */
+    extensionDir: z.string().nullable(),
   }),
 });
 export type Settings = z.infer<typeof Settings>;
@@ -70,6 +88,7 @@ export const SettingsUpdate = z.object({
       outputLanguage: OutputLanguage.optional(),
     })
     .optional(),
+  capture: CaptureSettings.partial().optional(),
   embedding: z
     .object({
       mode: EmbeddingMode.optional(),

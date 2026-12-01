@@ -16,6 +16,7 @@ const core = createCore({
   env: config.settingsEnv,
   fakeLlm: config.fakeLlm,
   hfEndpoint: config.hfEndpoint,
+  extensionDir: config.extensionDir,
 });
 const app = createApp(core, { port: config.port, version: VERSION, webDir: config.webDir, dev: config.dev, logger });
 

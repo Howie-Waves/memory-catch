@@ -3,6 +3,8 @@ import type { CaptureTabInput, SessionSource } from '@memory-catch/contract';
 /** A capture persisted locally before it is sent, so closing tabs never loses them. */
 export interface WalEntry {
   key: string;
+  /** Server session to add to (e.g. one per day for remembered pages); defaults to `key`. */
+  sessionKey?: string;
   source: SessionSource;
   sessionName?: string;
   tabs: CaptureTabInput[];

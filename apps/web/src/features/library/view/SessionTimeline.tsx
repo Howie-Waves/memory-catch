@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { AppWindow, ChevronRight, Clock, Hand, Link2, MessageCircle, MousePointerClick, PanelTop, SquareArrowOutUpRight } from 'lucide-react';
+import { AppWindow, ChevronRight, Clock, Eye, Hand, Link2, MessageCircle, MousePointerClick, PanelTop, SquareArrowOutUpRight } from 'lucide-react';
 import type { Session, SessionSource } from '@memory-catch/contract';
 import { relativeTime, sessionDisplayName } from '@memory-catch/client';
 import { useSessionsFeed } from '../model/useLibrary';
@@ -17,6 +17,7 @@ const SOURCE_ICONS: Record<SessionSource, typeof AppWindow> = {
   agent: MessageCircle,
   context_menu: MousePointerClick,
   link: Link2,
+  auto: Eye,
 };
 
 function SessionBlock({ session }: { session: Session }) {

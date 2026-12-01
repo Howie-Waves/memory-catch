@@ -129,7 +129,8 @@ export class RuleBasedLlm implements LlmClient {
           };
         }
       }
-      const query = question.replace(/帮我|找一下|找找|请|打开|重新打开|那篇|那个|一下/g, ' ').trim() || question;
+      const filler = /我之前|之前|好像|刚才|瞄了一眼|看了一眼|是吗|你把|也给我|给我|帮我|找一下|找找|找了|一首叫|一首|一篇|一下|请|重新打开|打开|那篇|那个|标签页?|[《》？?。，,！!]/g;
+      const query = question.replace(filler, ' ').replace(/\s+/g, ' ').trim() || question;
       return { role: 'assistant', content: '', toolCalls: [{ id: id(), name: 'search_memories', input: { query, limit: 5 } }] };
     }
 
@@ -138,6 +139,33 @@ export class RuleBasedLlm implements LlmClient {
     const proposedOpen = messages.some((m) => m.role === 'assistant' && m.toolCalls?.some((c) => c.name === 'propose_open'));
     const proposedCatch = messages.some((m) => m.role === 'assistant' && m.toolCalls?.some((c) => c.name === 'propose_catch'));
     if (proposedCatch) return { role: 'assistant', content: '请在下方确认要收纳的标签页。' };
+
+    // nothing saved: look in the browser history, like a real model is told to
+    const lastResult = last?.role === 'tool_results' ? last.results[0] : undefined;
+    if (lastResult?.name === 'search_memories' && !results.length) {
+      const asked = [...messages].reverse().find((m) => m.role === 'assistant' && m.toolCalls?.some((c) => c.name === 'search_memories'));
+      const query = (asked?.role === 'assistant' ? asked.toolCalls?.find((c) => c.name === 'search_memories')?.input : undefined) as { query?: string } | undefined;
+      return { role: 'assistant', content: '', toolCalls: [{ id: id(), name: 'search_history', input: { query: query?.query ?? question, limit: 5 } }] };
+    }
+    if (lastResult?.name === 'search_history' && !proposedOpen) {
+      const visits = (() => {
+        try {
+          return ((JSON.parse(lastResult.content) as { results?: { historyId: number; title: string }[] }).results ?? []);
+        } catch {
+          return [];
+        }
+      })();
+      if (!visits.length) return { role: 'assistant', content: '收藏和浏览历史里都没有找到相关的页面。' };
+      if (wantsOpen) {
+        return {
+          role: 'assistant',
+          content: `在浏览历史里找到了：${visits[0]!.title}`,
+          toolCalls: [{ id: id(), name: 'propose_open', input: { historyIds: [visits[0]!.historyId] } }],
+        };
+      }
+      return { role: 'assistant', content: `在浏览历史里找到了这些（还没保存过）：\n${visits.map((v, i) => `${i + 1}. ${v.title}`).join('\n')}` };
+    }
+    if (proposedOpen && lastResult?.name === 'propose_open' && !results.length) return { role: 'assistant', content: '点下面的按钮就能打开。' };
     if (wantsOpen && results.length && !proposedOpen) {
       return {
         role: 'assistant',

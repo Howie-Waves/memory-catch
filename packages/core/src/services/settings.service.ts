@@ -1,5 +1,8 @@
 import {
+  DEFAULT_EXCLUDED_DOMAINS,
+  normalizeDomain,
   SettingsUpdate,
+  type CaptureSettings,
   type EmbeddingMode,
   type EndpointInput,
   type EndpointPublic,
@@ -44,12 +47,22 @@ export interface SettingsRuntime {
   dataDir: string;
   version: string;
   fakeLlm: boolean;
+  extensionDir?: string | null;
 }
 
 export interface SettingsChange {
   llm: boolean;
   embedding: boolean;
+  capture?: boolean;
 }
+
+export const DEFAULT_CAPTURE_SETTINGS: CaptureSettings = {
+  autoRemember: true,
+  dwellSeconds: 20,
+  understandAuto: false,
+  syncHistory: true,
+  excludedDomains: DEFAULT_EXCLUDED_DOMAINS,
+};
 
 const KEYS = {
   chat: 'llm.chat',
@@ -59,6 +72,7 @@ const KEYS = {
   embeddingMode: 'embedding.mode',
   localModel: 'embedding.localModel',
   embeddingOpenai: 'embedding.openai',
+  capture: 'capture',
 } as const;
 
 export function maskKey(key: string | null | undefined): string | null {
@@ -139,6 +153,11 @@ export class SettingsService {
     return slot ? (this.endpointFor(slot)?.apiKey ?? null) : null;
   }
 
+  /** What gets remembered without a click, and which sites never are. */
+  captureSettings(): CaptureSettings {
+    return { ...DEFAULT_CAPTURE_SETTINGS, ...(this.repos.settings.get<Partial<CaptureSettings>>(KEYS.capture) ?? {}) };
+  }
+
   getPublic(): Settings {
     const embedding = this.embeddingConfig();
     const storedBackground = this.repos.settings.get<StoredEndpoint | null>(KEYS.background) ?? null;
@@ -161,7 +180,8 @@ export class SettingsService {
             }
           : null,
       },
-      runtime: { ...this.runtime },
+      capture: this.captureSettings(),
+      runtime: { ...this.runtime, extensionDir: this.runtime.extensionDir ?? null },
     };
   }
 
@@ -197,6 +217,12 @@ export class SettingsService {
         }
         if (update.llm.outputLanguage !== undefined) settings.set(KEYS.outputLanguage, update.llm.outputLanguage);
       }
+      if (update.capture) {
+        const next = { ...this.captureSettings(), ...update.capture };
+        next.excludedDomains = [...new Set(next.excludedDomains.map(normalizeDomain).filter(Boolean))];
+        settings.set(KEYS.capture, next);
+        change.capture = true;
+      }
       if (update.embedding) {
         const before = JSON.stringify(this.embeddingConfig());
         if (update.embedding.mode !== undefined) settings.set(KEYS.embeddingMode, update.embedding.mode);
@@ -218,7 +244,7 @@ export class SettingsService {
       }
     })();
 
-    if (change.llm || change.embedding) for (const listener of this.listeners) listener(change);
+    if (change.llm || change.embedding || change.capture) for (const listener of this.listeners) listener(change);
     return this.getPublic();
   }
 }

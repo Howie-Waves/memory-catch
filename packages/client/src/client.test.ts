@@ -53,6 +53,7 @@ const item = (id: number): ItemSummary => ({
   tags: [],
   note: null,
   status: 'active',
+  origin: 'manual',
   lang: null,
   wordCount: 0,
   contentSource: 'extension',

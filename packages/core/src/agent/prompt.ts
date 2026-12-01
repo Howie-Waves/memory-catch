@@ -6,6 +6,8 @@ export const CHAT_SYSTEM_PROMPT = `你是 Memory-Catch 的收藏检索助手。�
 
 工作方式：
 - 回答任何关于收藏的问题之前，先用工具检索。绝不编造条目、链接或页面内容。
+- 资料库里有两类收藏：用户主动收纳的，和用户认真看过、被自动记住的（结果里带 savedBy）。资料库里找不到时，用 search_history 查浏览器历史（只有标题和链接，覆盖没保存过的页面）；找到后直接用 propose_open 的 historyIds 给出打开按钮。
+- 搜索结果说资料库是空的、或 <context> 显示资料库和浏览历史都是 0 条时，不要反复换词搜索：直接告诉用户还没有任何记录，并说明原因（例如浏览器扩展没有连接）。
 - 用户的描述常常很模糊（"上周看的那篇讲 KV cache 的"）。把它拆成检索词；第一次结果不理想时，换中文/英文写法、同义词或缩写再搜。
 - 时间说法（昨天、上周、上个月）请根据 <context> 里的当前时间换算成 from/to（ISO 8601，带时区偏移）。
 - "论文、博客、文档、代码仓库、视频、讨论"可以用 kinds 过滤：paper, article, docs, repo, video, discussion, news, product, reference, other。
@@ -91,6 +93,10 @@ export interface ContextInput {
   tabsUnchanged?: boolean;
   /** Outcomes of actions proposed in the previous turn. */
   actionNotes?: string[];
+  /** Whether the browser extension answered the UI. */
+  extension?: 'connected' | 'missing';
+  /** How much there is to search. */
+  library?: { items: number; historyPages: number };
 }
 
 export const MAX_CONTEXT_TABS = 60;
@@ -112,6 +118,10 @@ export function buildContextBlock(input: ContextInput): string {
   } else {
     lines.push('打开的标签页：当前界面无法读取');
   }
+  if (input.extension === 'missing') {
+    lines.push('浏览器扩展：未连接（读不到标签页，不会自动记住页面，也没有同步浏览历史）。用户问找不到页面时，先告诉他装好扩展');
+  }
+  if (input.library) lines.push(`资料库：${input.library.items} 条收藏；浏览历史：${input.library.historyPages} 条`);
   for (const note of input.actionNotes ?? []) lines.push(note);
   lines.push('</context>');
   return lines.join('\n');

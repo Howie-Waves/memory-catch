@@ -26,6 +26,7 @@ const UPDATABLE = new Set<keyof ItemRow>([
   'content_source',
   'note',
   'status',
+  'origin',
   'extract_state',
   'enrich_state',
   'embed_state',

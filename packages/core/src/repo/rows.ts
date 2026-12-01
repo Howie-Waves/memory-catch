@@ -30,6 +30,7 @@ export interface ItemRow {
   content_source: string;
   note: string | null;
   status: string;
+  origin: string;
   extract_state: string;
   enrich_state: string;
   embed_state: string;
@@ -66,6 +67,7 @@ export const SUMMARY_COLUMNS = [
   'content_source',
   'note',
   'status',
+  'origin',
   'extract_state',
   'enrich_state',
   'embed_state',
@@ -147,6 +149,7 @@ export function toSummary(row: ItemSummaryRow, tags: string[]): ItemSummary {
     tags,
     note: row.note,
     status: row.status as ItemStatus,
+    origin: row.origin === 'auto' ? 'auto' : 'manual',
     lang: row.lang,
     wordCount: row.word_count,
     contentSource: row.content_source as ContentSource,

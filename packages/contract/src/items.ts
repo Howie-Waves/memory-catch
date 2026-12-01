@@ -21,6 +21,8 @@ export const ItemSummary = z.object({
   tags: z.array(z.string()),
   note: z.string().nullable(),
   status: ItemStatus,
+  /** 'auto': remembered while the user read it; 'manual': caught on purpose. */
+  origin: z.enum(['manual', 'auto']),
   lang: z.string().nullable(),
   wordCount: z.number().int(),
   contentSource: ContentSource,

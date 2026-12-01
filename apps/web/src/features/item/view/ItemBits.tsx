@@ -26,9 +26,9 @@ export function KindBadge({ kind }: { kind: ItemKind | null }) {
 }
 
 /** Shows nothing when the item is ready; otherwise what is going on in its pipeline. */
-export function ProcessingBadge({ processing }: { processing: Processing }) {
+export function ProcessingBadge({ processing, origin = 'manual' }: { processing: Processing; origin?: 'manual' | 'auto' }) {
   const { t } = useI18n();
-  const state = overallState(processing);
+  const state = overallState(processing, origin);
   if (state === 'ready') return null;
   const detail = (['extract', 'enrich', 'embed'] as const)
     .map((stage) => `${t(`stage.${stage}` as MessageKey)}：${t(`stage.${processing[stage]}` as MessageKey)}`)

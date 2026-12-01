@@ -4,6 +4,8 @@ import {
   BulkItemsResponse,
   CaptureRequest,
   CaptureResponse,
+  HistorySyncRequest,
+  HistorySyncResponse,
   ChatRequest,
   ConversationDetail,
   ConversationList,
@@ -98,6 +100,9 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   // ---- captures -----------------------------------------------------------
   api.post('/captures', bodyLimit({ maxSize: 64 * 1024 * 1024 }), async (c) =>
     respond(c, CaptureResponse, core.capture.capture(await jsonBody(c, CaptureRequest))),
+  );
+  api.post('/history/sync', bodyLimit({ maxSize: 8 * 1024 * 1024 }), async (c) =>
+    respond(c, HistorySyncResponse, core.history.sync(await jsonBody(c, HistorySyncRequest))),
   );
   api.put(
     '/items/:id/pdf',

@@ -5,6 +5,7 @@ import { parseJson } from '../repo/rows';
 import type { SearchService } from '../search/search.service';
 import type { ItemsService } from '../services/items.service';
 import type { SessionsService } from '../services/sessions.service';
+import type { HistoryService } from '../services/history.service';
 import { queryTerms } from '../text/segment';
 import { toIso } from '../util/clock';
 import { newId } from '../util/ids';
@@ -17,6 +18,8 @@ export interface ToolRuntime {
   sessions: SessionsService;
   /** Tabs open in the browser right now (only when the UI could read them through the extension). */
   openTabs: OpenTab[] | undefined;
+  /** The browser history mirror (pages visited, also ones never saved). */
+  history: HistoryService;
   proposeAction(action: AgentAction): void;
 }
 
@@ -36,9 +39,21 @@ export interface AgentTool<I = any> {
 
 const DateTime = z.string().max(64).describe('ISO 8601 date or date-time with offset, e.g. 2026-11-23T00:00:00+08:00');
 
-function compactItem(item: { id: number; title: string; url: string; domain: string; kind: string | null; lastCapturedAt: string; summary: string | null; tags: string[]; note: string | null }) {
+function compactItem(item: {
+  id: number;
+  title: string;
+  url: string;
+  domain: string;
+  kind: string | null;
+  lastCapturedAt: string;
+  summary: string | null;
+  tags: string[];
+  note: string | null;
+  origin?: 'manual' | 'auto';
+}) {
   return {
     id: item.id,
+    ...(item.origin === 'auto' ? { savedBy: 'remembered automatically while the user read it' } : {}),
     title: item.title,
     url: item.url,
     domain: item.domain,
@@ -82,9 +97,20 @@ const searchMemories = define({
       status: input.includeArchived ? 'all' : 'active',
       limit: input.limit ?? 8,
     });
+    if (!res.hits.length) {
+      const total = rt.repos.items.countByStatus().total;
+      return {
+        content: {
+          results: [],
+          libraryTotal: total,
+          ...(total === 0 ? { note: 'The library is empty: nothing has been saved or remembered yet. Do not search again; try search_history instead.' } : {}),
+        },
+        summary: total === 0 ? '资料库还是空的' : '没有找到',
+      };
+    }
     return {
       content: { results: res.hits.map((hit) => ({ ...compactItem(hit.item), snippet: hit.snippet })) },
-      summary: res.hits.length ? `找到 ${res.hits.length} 条` : '没有找到',
+      summary: `找到 ${res.hits.length} 条`,
     };
   },
 });
@@ -231,21 +257,70 @@ const updateMemories = define({
   },
 });
 
+const searchHistory = define({
+  name: 'search_history',
+  description:
+    "Search the user's browser history (page titles and links only, last 180 days): pages they visited but never saved, " +
+    'or visited before Memory-Catch was installed. Use it when the library has nothing. Returns history ids for propose_open.',
+  schema: z.object({
+    query: z.string().max(300).describe('Words from the page title or site; empty for the latest visits in the time range'),
+    from: DateTime.optional().describe('Visited at or after this time'),
+    to: DateTime.optional().describe('Visited at or before this time'),
+    limit: z.number().int().min(1).max(20).optional(),
+  }),
+  label: (input) => (input.query ? `搜索浏览历史：${input.query}` : '查看最近的浏览历史'),
+  async run(input, rt) {
+    const hits = rt.history.search(input.query, {
+      from: input.from ? Date.parse(input.from) : undefined,
+      to: input.to ? Date.parse(input.to) : undefined,
+      limit: input.limit ?? 8,
+    });
+    if (!hits.length) {
+      const synced = rt.history.count();
+      return {
+        content: {
+          results: [],
+          ...(synced === 0 ? { note: 'No browser history has been synced: the browser extension is probably not installed or not connected.' } : {}),
+        },
+        summary: synced === 0 ? '还没有同步到浏览历史' : '没有找到',
+      };
+    }
+    return {
+      content: {
+        results: hits.map((hit) => ({
+          historyId: hit.id,
+          title: hit.title,
+          url: hit.url,
+          domain: hit.domain,
+          lastVisitAt: hit.lastVisitAt,
+          visits: hit.visitCount,
+          ...(hit.itemId !== null ? { savedAsItem: hit.itemId } : {}),
+        })),
+        note: 'History pages have no saved content; do not cite them with [#…]. Offer them with propose_open(historyIds).',
+      },
+      summary: `找到 ${hits.length} 条浏览记录`,
+    };
+  },
+});
+
 const proposeOpen = define({
   name: 'propose_open',
   description:
-    'Offer to reopen saved pages in the browser. The UI shows an "open" button; nothing opens until the user confirms. ' +
-    'Never claim the pages are already open.',
+    'Offer to reopen pages in the browser: saved items by id, and/or browser-history pages by historyId. ' +
+    'The UI shows an "open" button; nothing opens until the user confirms. Never claim the pages are already open.',
   schema: z.object({
-    ids: z.array(z.number().int()).min(1).max(20),
+    ids: z.array(z.number().int()).max(20).optional().describe('Saved item ids'),
+    historyIds: z.array(z.number().int()).max(20).optional().describe('historyId values from search_history'),
     groupTitle: z.string().max(60).optional().describe('Name for the tab group when opening several pages'),
   }),
-  label: (input) => `准备打开 ${input.ids.length} 个页面`,
+  label: (input) => `准备打开 ${(input.ids?.length ?? 0) + (input.historyIds?.length ?? 0)} 个页面`,
   async run(input, rt) {
-    const ids = input.ids.filter((id) => rt.repos.items.getSummaryRow(id));
-    if (!ids.length) return { content: { error: 'none of these ids exist' }, summary: '条目不存在', isError: true };
-    rt.proposeAction({ id: newId('act'), type: 'open_items', itemIds: ids, groupTitle: input.groupTitle, state: 'proposed' });
-    return { content: { proposed: true, count: ids.length, note: 'An open button is shown to the user; wait for confirmation.' }, summary: '等待用户确认' };
+    const ids = (input.ids ?? []).filter((id) => rt.repos.items.getSummaryRow(id));
+    const pages = rt.repos.history.get(input.historyIds ?? []).map((row) => ({ url: row.url, title: row.title || row.url }));
+    if (!ids.length && !pages.length) return { content: { error: 'none of these ids exist' }, summary: '条目不存在', isError: true };
+    rt.proposeAction({ id: newId('act'), type: 'open_items', itemIds: ids, ...(pages.length ? { pages } : {}), groupTitle: input.groupTitle, state: 'proposed' });
+    const count = ids.length + pages.length;
+    return { content: { proposed: true, count, note: 'An open button is shown to the user; wait for confirmation.' }, summary: '等待用户确认' };
   },
 });
 
@@ -288,6 +363,7 @@ const proposeCatch = define({
 
 export const AGENT_TOOLS: AgentTool[] = [
   searchMemories,
+  searchHistory,
   listMemories,
   getMemory,
   listSessions,

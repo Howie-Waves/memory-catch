@@ -22,17 +22,23 @@ export function kindLabel(kind: ItemKind | null | undefined, locale: Locale = 'z
 export type OverallState = 'ready' | 'processing' | 'needs_model' | 'failed';
 
 /** One status for an item's whole pipeline, for badges. */
-export function overallState(processing: Processing): OverallState {
+export function overallState(processing: Processing, origin: 'manual' | 'auto' = 'manual'): OverallState {
   const states = [processing.extract, processing.enrich, processing.embed];
+  // pages remembered while reading are not sent to the model by default: that is their normal state
+  if (origin === 'auto' && processing.enrich === 'skipped' && !states.some((s) => s === 'pending' || s === 'running' || s === 'failed')) return 'ready';
   if (states.some((s) => s === 'pending' || s === 'running')) return 'processing';
   if (states.includes('failed')) return 'failed';
   if (processing.enrich === 'skipped') return 'needs_model';
   return 'ready';
 }
 
-export function sessionDisplayName(session: Pick<Session, 'name' | 'createdAt' | 'itemCount'>, locale: Locale = 'zh-CN'): string {
+export function sessionDisplayName(session: Pick<Session, 'name' | 'createdAt' | 'itemCount'> & { source?: Session['source'] }, locale: Locale = 'zh-CN'): string {
   if (session.name) return session.name;
   const when = new Date(session.createdAt);
+  if (session.source === 'auto') {
+    const day = when.toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+    return locale === 'en' ? `Pages read on ${day} (${session.itemCount})` : `${day} 看过的 ${session.itemCount} 个页面`;
+  }
   const date = when.toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   return locale === 'en' ? `${session.itemCount} tabs · ${date}` : `${date} 收纳的 ${session.itemCount} 个标签页`;
 }

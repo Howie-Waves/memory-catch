@@ -107,7 +107,7 @@ export function ItemPage() {
             <div className="flex items-center gap-2 text-sm text-muted">
               <Favicon src={item.faviconUrl} domain={item.domain} size={18} />
               <span>{meta.siteName ?? item.domain}</span>
-              <ProcessingBadge processing={item.processing} />
+              <ProcessingBadge processing={item.processing} origin={item.origin} />
             </div>
             <h1 className="text-2xl leading-snug font-semibold">{item.title}</h1>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">

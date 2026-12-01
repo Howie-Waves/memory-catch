@@ -96,6 +96,12 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
       }
       const contentHash = row.text_hash ?? 'no-text';
       if (!payload.force && row.enrich_state === 'done' && row.enriched_hash === contentHash) return;
+      if (row.origin === 'auto' && !payload.force && !settings.captureSettings().understandAuto) {
+        // remembered while reading: stays on this machine (searchable by words and meaning), no model call
+        repos.items.update(itemId, { enrich_state: 'skipped', updated_at: clock.now() });
+        capture.emitItems([itemId]);
+        return;
+      }
       if (!row.text && isPlaceholderTitle(row.title, row.url)) {
         // no text and no real title (the page never loaded): the model could only guess from the URL
         repos.items.update(itemId, { enrich_state: 'skipped', updated_at: clock.now() });

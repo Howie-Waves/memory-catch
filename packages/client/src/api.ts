@@ -29,6 +29,8 @@ import type {
   SettingsUpdateInput,
   Stats,
   UsageReport,
+  HistorySyncRequestInput,
+  HistorySyncResponse,
   TestLlmRequestInput,
   TestLlmResponse,
 } from '@memory-catch/contract';
@@ -47,6 +49,7 @@ export function createApiClient(opts: HttpOptions) {
     health: () => get<Health>('/health'),
     stats: () => get<Stats>('/stats'),
     usage: () => get<UsageReport>('/usage'),
+    syncHistory: (request: HistorySyncRequestInput) => send<HistorySyncResponse>('POST', '/history/sync', request),
     eventsUrl: () => http.url('/events'),
     openApiUrl: () => http.url('/openapi.json'),
 

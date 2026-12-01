@@ -27,6 +27,7 @@ import { ItemsService } from './services/items.service';
 import { SessionsService } from './services/sessions.service';
 import { SettingsService, type SettingsEnv } from './services/settings.service';
 import { StatsService } from './services/stats.service';
+import { HistoryService } from './services/history.service';
 import { systemClock, type Clock } from './util/clock';
 import { localDay } from './util/day';
 import { errorMessage } from './util/errors';
@@ -38,6 +39,8 @@ export interface CoreOptions {
   dbPath?: string;
   version?: string;
   selfOrigins?: string[];
+  /** Where the built browser extension lives (shown in the install guide). */
+  extensionDir?: string | null;
   clock?: Clock;
   logger?: Logger;
   env?: SettingsEnv;
@@ -66,6 +69,7 @@ export interface Core {
   sessions: SessionsService;
   search: SearchService;
   stats: StatsService;
+  history: HistoryService;
   chat: ChatService;
   data: DataService;
   testLlm(endpoint: LlmEndpoint): Promise<TestLlmResponse>;
@@ -101,6 +105,7 @@ export function createCore(opts: CoreOptions): Core {
     dataDir: opts.dataDir,
     version: config.version,
     fakeLlm: Boolean(opts.fakeLlm || opts.llm),
+    extensionDir: opts.extensionDir ?? null,
   });
   const health = new ModelHealth(clock, logger);
   health.onRecovered(() => runner.wake(['enrich', 'name_session']));
@@ -115,12 +120,13 @@ export function createCore(opts: CoreOptions): Core {
       ? opts.embedder
       : createEmbedder(settings.embeddingConfig(), { cacheDir: join(opts.dataDir, 'models'), remoteHost: opts.hfEndpoint }),
   );
-  const capture = new CaptureService(ctx);
+  const capture = new CaptureService(ctx, () => settings.captureSettings());
+  const history = new HistoryService(ctx, settings);
   const items = new ItemsService(ctx, embeddings);
   const sessions = new SessionsService(ctx);
   const search = new SearchService(ctx, embeddings);
   const stats = new StatsService(ctx, () => llm.info(), () => embeddings.status());
-  const chat = new ChatService({ ctx, llm, search, items, sessions });
+  const chat = new ChatService({ ctx, llm, search, items, sessions, history });
   const data = new DataService(ctx, items, chat, embeddings);
 
   runner.register(createExtractHandler(ctx, capture, opts.fetchOptions));
@@ -130,7 +136,9 @@ export function createCore(opts: CoreOptions): Core {
   runner.register(createCardHandler(embeddings));
 
   const requeueEnrichment = (states: string[]) => {
-    const ids = repos.items.idsWhere(`enrich_state IN (${states.map(() => '?').join(', ')})`, ...states);
+    // pages remembered automatically only go to the model when the user allowed it
+    const autoToo = settings.captureSettings().understandAuto ? 1 : 0;
+    const ids = repos.items.idsWhere(`enrich_state IN (${states.map(() => '?').join(', ')}) AND (origin = 'manual' OR ? = 1)`, ...states, autoToo);
     for (const itemId of ids) {
       repos.items.update(itemId, { enrich_state: 'pending', last_error: null });
       runner.schedule('enrich', { itemId, payload: { force: true } });
@@ -158,6 +166,7 @@ export function createCore(opts: CoreOptions): Core {
     sessions,
     search,
     stats,
+    history,
     chat,
     data,
     async testLlm(endpoint) {

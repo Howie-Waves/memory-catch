@@ -24,6 +24,8 @@ export interface EngineDeps {
 export interface CaptureOptions {
   source: SessionSource;
   close: boolean;
+  /** Add to this server session instead of starting a new one (pages remembered on the same day). */
+  sessionKey?: string;
   sessionName?: string;
   note?: string;
   /** Show the new session in Memory-Catch afterwards (used for "catch window"). */
@@ -72,6 +74,7 @@ export class CaptureEngine {
     const captureTabs = await mapLimit(candidates, EXTRACT_CONCURRENCY, (tab) => this.toCaptureTab(tab, opts));
     const entry: WalEntry = {
       key: this.deps.uuid?.() ?? crypto.randomUUID(),
+      ...(opts.sessionKey ? { sessionKey: opts.sessionKey } : {}),
       source: opts.source,
       sessionName: opts.sessionName,
       tabs: captureTabs,
@@ -150,7 +153,7 @@ export class CaptureEngine {
     const pdfUploads: { itemId: number; url: string }[] = [];
     for (let i = 0; i < entry.tabs.length; i += BATCH) {
       const batch = entry.tabs.slice(i, i + BATCH);
-      const response = await api.capture({ clientSessionKey: entry.key, source: entry.source, sessionName: entry.sessionName, tabs: batch });
+      const response = await api.capture({ clientSessionKey: entry.sessionKey ?? entry.key, source: entry.source, sessionName: entry.sessionName, tabs: batch });
       sessionId = response.sessionId;
       for (const result of response.results) {
         if (result.needsPdfUpload && result.itemId !== null) pdfUploads.push({ itemId: result.itemId, url: batch[result.index]!.url });

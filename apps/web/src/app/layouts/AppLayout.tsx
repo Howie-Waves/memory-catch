@@ -3,6 +3,7 @@ import { NavLink, Outlet, useMatch, useNavigate } from 'react-router';
 import { FolderInput, Library, MessageCircle, Plus, Settings, WifiOff } from 'lucide-react';
 import { ConversationList } from '../../features/chat/view/ConversationList';
 import { StatusPanel } from '../../features/system/view/StatusPanel';
+import { ExtensionBanner } from '../../features/system/view/ExtensionBanner';
 import { useServerConnected } from '../../shared/api/ServerEventsProvider';
 import { useBridge } from '../../shared/bridge/BridgeProvider';
 import { IconButton } from '../../shared/ui';
@@ -74,6 +75,7 @@ export function AppLayout() {
       </aside>
       <main className={cn('flex min-w-0 flex-1 flex-col', inChat ? 'overflow-hidden' : 'overflow-y-auto')}>
         <ConnectionBanner />
+        <ExtensionBanner />
         <div className="min-h-0 flex-1">
           <Outlet />
         </div>

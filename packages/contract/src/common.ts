@@ -23,7 +23,8 @@ export const StageState = z.enum(['pending', 'running', 'done', 'failed', 'skipp
 export type StageState = z.infer<typeof StageState>;
 
 /** How a capture session was started. */
-export const SessionSource = z.enum(['tab', 'window', 'idle', 'selection', 'agent', 'context_menu', 'link']);
+/** How a capture session was started; 'auto' = pages the extension remembered while the user read them. */
+export const SessionSource = z.enum(['tab', 'window', 'idle', 'selection', 'agent', 'context_menu', 'link', 'auto']);
 export type SessionSource = z.infer<typeof SessionSource>;
 
 export const ItemStatus = z.enum(['active', 'archived']);

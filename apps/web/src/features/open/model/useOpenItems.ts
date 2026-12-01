@@ -3,7 +3,8 @@ import { useApi } from '../../../shared/api/client';
 import { useBridge } from '../../../shared/bridge/BridgeProvider';
 
 export interface OpenTarget {
-  id: number;
+  /** Library item, when the page is saved (pages from the browser history have none). */
+  id?: number;
   url: string;
 }
 
@@ -32,7 +33,7 @@ export function useOpenItems() {
           opened++;
         }
       }
-      await Promise.all(targets.map((t) => api.markOpened(t.id).catch(() => null)));
+      await Promise.all(targets.flatMap((t) => (t.id === undefined ? [] : [api.markOpened(t.id).catch(() => null)])));
       return opened;
     },
     [api, bridge, available],

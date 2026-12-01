@@ -6,8 +6,12 @@ import { loadSettings, saveSettings } from '../shared/settings';
 import { CaptureEngine } from './capture';
 import { MessageRouter } from './router';
 import { Wal } from './wal';
+import { AutoRemember } from './auto-remember';
+import { CaptureConfigCache, type CaptureConfig } from './capture-config';
+import { HistorySync } from './history-sync';
 
 const FLUSH_ALARM = 'memory-catch-flush';
+const HISTORY_ALARM = 'memory-catch-history';
 const wal = new Wal(chrome.storage.local);
 
 async function refreshBadge(): Promise<void> {
@@ -44,6 +48,77 @@ const router = new MessageRouter({
   apiFor: (serverUrl) => createApiClient({ baseUrl: serverUrl }),
 });
 
+// ---- remembering what the user reads, and the browser history ------------------------------
+
+const localDay = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const captureConfig = new CaptureConfigCache({
+  storage: chrome.storage.local,
+  async fetchConfig() {
+    const { serverUrl } = await loadSettings();
+    const response = await fetch(`${serverUrl}/api/v1/settings`, { signal: AbortSignal.timeout(3_000) });
+    if (!response.ok) return null;
+    return ((await response.json()) as { capture?: CaptureConfig }).capture ?? null;
+  },
+});
+
+/** Pages remembered today, for the popup. */
+async function countRemembered(n: number): Promise<void> {
+  const key = `remembered:${localDay()}`;
+  const current = ((await chrome.storage.local.get(key))[key] as number | undefined) ?? 0;
+  await chrome.storage.local.set({ [key]: current + n });
+}
+
+const autoRemember = new AutoRemember({
+  getTab: (tabId) =>
+    chrome.tabs.get(tabId).then(
+      (tab) => (tab.id === undefined ? undefined : { id: tab.id, url: tab.url ?? '', title: tab.title, incognito: tab.incognito }),
+      () => undefined,
+    ),
+  async remember(tabId) {
+    const tab = await chrome.tabs.get(tabId);
+    const outcome = await engine.captureTabs([tab], { source: 'auto', close: false, sessionKey: `auto-${localDay()}` });
+    if (outcome.captured) await countRemembered(outcome.captured);
+  },
+  config: () => captureConfig.get(),
+});
+
+const historySync = new HistorySync({
+  search: (startTime, maxResults) => chrome.history.search({ text: '', startTime, maxResults }),
+  async send(entries) {
+    const { serverUrl } = await loadSettings();
+    await createApiClient({ baseUrl: serverUrl }).syncHistory({ entries });
+  },
+  config: () => captureConfig.get(),
+  storage: chrome.storage.local,
+});
+
+let historyTimer: ReturnType<typeof setTimeout> | undefined;
+/** New visits are sent shortly after they happen (batched). */
+function syncHistorySoon(): void {
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => void historySync.sync().catch(() => undefined), 20_000);
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => void autoRemember.onFocus(tabId));
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status === 'complete' && tab.active) void autoRemember.onFocus(tabId);
+});
+chrome.tabs.onRemoved.addListener((tabId) => autoRemember.onRemoved(tabId));
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) {
+    void autoRemember.onBlur();
+    return;
+  }
+  void chrome.tabs.query({ active: true, windowId }).then(async ([tab]) => {
+    if (tab?.id !== undefined) await autoRemember.onFocus(tab.id);
+  });
+});
+chrome.history.onVisited.addListener(() => syncHistorySoon());
+
 async function flashBadge(text: string, color: string): Promise<void> {
   await chrome.action.setBadgeBackgroundColor({ color });
   await chrome.action.setBadgeText({ text });
@@ -67,16 +142,24 @@ chrome.runtime.onInstalled.addListener(() => {
   });
   void chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false });
   void chrome.alarms.create(FLUSH_ALARM, { periodInMinutes: 1 });
+  void chrome.alarms.create(HISTORY_ALARM, { periodInMinutes: 10 });
   void refreshBadge();
+  void historySync.sync().catch(() => undefined);
 });
 
 chrome.runtime.onStartup.addListener(() => {
   void chrome.alarms.create(FLUSH_ALARM, { periodInMinutes: 1 });
+  void chrome.alarms.create(HISTORY_ALARM, { periodInMinutes: 10 });
   void engine.flushPending();
+  void historySync.sync().catch(() => undefined);
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === FLUSH_ALARM) void engine.flushPending();
+  if (alarm.name === FLUSH_ALARM) {
+    void engine.flushPending();
+    void autoRemember.check(); // in case the worker slept through the reading timer
+  }
+  if (alarm.name === HISTORY_ALARM) void historySync.sync().catch(() => undefined);
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
@@ -112,6 +195,9 @@ Object.assign(globalThis, {
     wal,
     saveSettings,
     loadSettings,
+    autoRemember,
+    historySync,
+    captureConfig,
     async catchWindow(windowId: number, close = true) {
       const tabs = (await chrome.tabs.query({ windowId })).filter((tab) => !tab.pinned);
       return engine.captureTabs(tabs, { source: 'window', close, openSessionPage: close });

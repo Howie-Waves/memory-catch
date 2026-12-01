@@ -7,6 +7,7 @@ import { JobsRepo } from './jobs.repo';
 import { SessionsRepo } from './sessions.repo';
 import { SettingsRepo } from './settings.repo';
 import { UsageRepo } from './usage.repo';
+import { HistoryRepo } from './history.repo';
 
 export interface Repos {
   db: Db;
@@ -18,6 +19,7 @@ export interface Repos {
   conversations: ConversationsRepo;
   settings: SettingsRepo;
   usage: UsageRepo;
+  history: HistoryRepo;
 }
 
 export function createRepos(db: Db): Repos {
@@ -31,7 +33,8 @@ export function createRepos(db: Db): Repos {
     conversations: new ConversationsRepo(db),
     settings: new SettingsRepo(db),
     usage: new UsageRepo(db),
+    history: new HistoryRepo(db),
   };
 }
 
-export { ItemsRepo, SessionsRepo, CapturesRepo, ChunksRepo, JobsRepo, ConversationsRepo, SettingsRepo, UsageRepo };
+export { ItemsRepo, SessionsRepo, CapturesRepo, ChunksRepo, JobsRepo, ConversationsRepo, SettingsRepo, UsageRepo, HistoryRepo };

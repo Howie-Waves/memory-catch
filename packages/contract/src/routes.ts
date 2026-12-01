@@ -34,6 +34,7 @@ import {
 import { Health, Stats, UsageReport } from './stats';
 import { ServerEvent } from './events';
 import { ExportDocument, WipeRequest } from './data';
+import { HistorySyncRequest, HistorySyncResponse } from './history';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type RouteTag = 'system' | 'captures' | 'items' | 'search' | 'sessions' | 'chat' | 'settings' | 'data';
@@ -86,6 +87,17 @@ export const ROUTES = [
     params: IdParams,
     bodyContentType: 'application/pdf',
     response: ItemSummary,
+  },
+
+  // browser history (mirrored by the extension so the assistant can find pages that were never saved)
+  {
+    id: 'syncHistory',
+    method: 'POST',
+    path: '/history/sync',
+    summary: '同步浏览器历史记录（仅标题和链接）',
+    tag: 'captures',
+    body: HistorySyncRequest,
+    response: HistorySyncResponse,
   },
 
   // items

@@ -26,7 +26,19 @@ function OpenCard({ action, onOpen, onDismiss }: { action: OpenItemsAction } & A
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   if (action.state !== 'proposed') return <Resolved action={action} />;
+  const count = action.itemIds.length + (action.pages?.length ?? 0);
   return (
+    <div className="flex flex-col gap-2">
+      {action.pages?.length ? (
+        <ul className="space-y-1 rounded-md border border-border bg-surface p-2 text-[13px]">
+          {action.pages.map((page) => (
+            <li key={page.url} className="truncate" title={page.url}>
+              {page.title || page.url}
+              <span className="ml-1.5 text-xs text-subtle">{t('chat.fromHistory')}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     <div className="flex flex-wrap items-center gap-2">
       <Button
         variant="primary"
@@ -45,11 +57,12 @@ function OpenCard({ action, onOpen, onDismiss }: { action: OpenItemsAction } & A
           }
         }}
       >
-        {t('chat.openItems', { n: action.itemIds.length })}
+        {t('chat.openItems', { n: count })}
       </Button>
       <Button variant="ghost" size="sm" onClick={() => void onDismiss(action)}>
         {t('chat.dismiss')}
       </Button>
+    </div>
     </div>
   );
 }

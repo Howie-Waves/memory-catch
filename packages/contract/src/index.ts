@@ -9,5 +9,7 @@ export * from './events';
 export * from './bridge';
 export * from './presets';
 export * from './data';
+export * from './history';
+export * from './rules';
 export * from './routes';
 export * from './openapi';
