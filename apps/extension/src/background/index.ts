@@ -35,7 +35,14 @@ const engine = new CaptureEngine({
   apiFor: (serverUrl) => createApiClient({ baseUrl: serverUrl }),
   onQueueChange: () => void refreshBadge(),
 });
-const router = new MessageRouter({ chrome, engine, wal, getSettings: () => loadSettings(), checkServer });
+const router = new MessageRouter({
+  chrome,
+  engine,
+  wal,
+  getSettings: () => loadSettings(),
+  checkServer,
+  apiFor: (serverUrl) => createApiClient({ baseUrl: serverUrl }),
+});
 
 async function flashBadge(text: string, color: string): Promise<void> {
   await chrome.action.setBadgeBackgroundColor({ color });

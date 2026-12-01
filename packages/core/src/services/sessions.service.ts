@@ -59,7 +59,13 @@ export class SessionsService {
       source: row.source as SessionSource,
       createdAt: toIso(row.created_at),
       itemCount: row.item_count,
-      preview: previewSize ? this.ctx.repos.items.summaries(this.ctx.repos.sessions.itemIds(row.id, previewSize)) : [],
+      // archived items stay reachable on the session page but leave the library timeline
+      preview: previewSize
+        ? this.ctx.repos.items
+            .summaries(this.ctx.repos.sessions.itemIds(row.id, previewSize * 4))
+            .filter((item) => item.status === 'active')
+            .slice(0, previewSize)
+        : [],
     };
   }
 }

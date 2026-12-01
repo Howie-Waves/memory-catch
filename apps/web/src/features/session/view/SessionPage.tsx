@@ -1,7 +1,7 @@
-import { Link, useParams } from 'react-router';
-import { ArrowLeft, Pencil, SquareArrowOutUpRight } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Archive, ArrowLeft, Pencil, SquareArrowOutUpRight, Trash2 } from 'lucide-react';
 import { sessionDisplayName } from '@memory-catch/client';
-import { useRenameSession, useSession } from '../model/useSession';
+import { useRenameSession, useSession, useSessionBulk } from '../model/useSession';
 import { useOpenItems } from '../../open/model/useOpenItems';
 import { ItemRow } from '../../item/view/ItemRow';
 import { useItemRowHandlers } from '../../item/view/useItemRowHandlers';
@@ -14,6 +14,8 @@ export function SessionPage() {
   const id = Number(useParams().id);
   const { data: session, isLoading, error } = useSession(id);
   const rename = useRenameSession();
+  const bulk = useSessionBulk();
+  const navigate = useNavigate();
   const openItems = useOpenItems();
   const handlers = useItemRowHandlers();
 
@@ -24,6 +26,17 @@ export function SessionPage() {
   const onRename = () => {
     const next = window.prompt(t('session.renamePrompt'), session.name ?? '');
     if (next?.trim()) rename.mutate({ id: session.id, name: next.trim() });
+  };
+  const ids = session.items.map((i) => i.id);
+  const activeIds = session.items.filter((i) => i.status === 'active').map((i) => i.id);
+  const archiveAll = () =>
+    bulk.mutate(
+      { ids: activeIds, action: 'archive' },
+      { onSuccess: (r) => toast.success(t('session.archived', { n: r.affected })), onError: (e) => toast.error(e.message) },
+    );
+  const deleteAll = () => {
+    if (!window.confirm(t('session.deleteAllConfirm', { n: ids.length }))) return;
+    bulk.mutate({ ids, action: 'delete' }, { onSuccess: () => navigate('/'), onError: (e) => toast.error(e.message) });
   };
   const openAll = async () => {
     try {
@@ -52,9 +65,17 @@ export function SessionPage() {
             {new Date(session.createdAt).toLocaleString(locale)} · {t('library.items', { n: session.itemCount })} · {t(`session.source.${session.source}` as MessageKey)}
           </p>
         </div>
-        <Button variant="primary" icon={<SquareArrowOutUpRight size={15} />} onClick={openAll} title={t('session.openAllHint')}>
-          {t('session.openAll')}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" icon={<SquareArrowOutUpRight size={15} />} onClick={openAll} title={t('session.openAllHint')}>
+            {t('session.openAll')}
+          </Button>
+          <Button icon={<Archive size={15} />} disabled={!activeIds.length} loading={bulk.isPending && bulk.variables?.action === 'archive'} onClick={archiveAll}>
+            {t('session.archiveAll')}
+          </Button>
+          <Button variant="danger" icon={<Trash2 size={15} />} loading={bulk.isPending && bulk.variables?.action === 'delete'} onClick={deleteAll}>
+            {t('session.deleteAll')}
+          </Button>
+        </div>
       </header>
       <Card className="p-1.5">
         {session.items.map((item) => (

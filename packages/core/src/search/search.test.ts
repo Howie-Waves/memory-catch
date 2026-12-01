@@ -122,3 +122,15 @@ describe('helpers', () => {
     expect(snippet.slice(highlights[0]![0], highlights[0]![1])).toBe('Tokio');
   });
 });
+
+describe('session previews', () => {
+  it('leave archived items out of the library timeline', async () => {
+    await setup();
+    const { SessionsService } = await import('../services/sessions.service');
+    const sessions = new SessionsService(t.ctx);
+    items.patch(ids.webhook, { status: 'archived' });
+    const [session] = sessions.list({}).sessions;
+    expect(session!.preview.map((i) => i.id)).not.toContain(ids.webhook);
+    expect(sessions.get(session!.id).items.map((i) => i.id)).toContain(ids.webhook);
+  });
+});

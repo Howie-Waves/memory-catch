@@ -279,7 +279,7 @@ export class ChatService {
     const results = res.hits.map((hit) =>
       [
         `[#${hit.item.id}] ${hit.item.title}`,
-        `网站：${hit.item.domain}　类型：${kindLabel(hit.item.kind)}　收纳于：${hit.item.lastCapturedAt.slice(0, 10)}`,
+        `网站：${hit.item.domain} · 类型：${kindLabel(hit.item.kind)} · 收纳于：${hit.item.lastCapturedAt.slice(0, 10)}`,
         hit.item.summary ? `摘要：${hit.item.summary}` : '',
         hit.snippet ? `相关片段：${hit.snippet}` : '',
       ]

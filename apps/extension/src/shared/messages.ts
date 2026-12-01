@@ -7,7 +7,8 @@ export type ExtensionMessage =
   | { kind: 'bridge'; method: BridgeMethod; params: unknown; windowId?: number }
   | { kind: 'popup.catch'; scope: CatchScope; close: boolean; note?: string; windowId?: number }
   | { kind: 'popup.status'; windowId?: number }
-  | { kind: 'popup.flush' };
+  | { kind: 'popup.flush' }
+  | { kind: 'popup.reopen'; sessionId: number; windowId?: number };
 
 export type BridgeReply = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } };
 

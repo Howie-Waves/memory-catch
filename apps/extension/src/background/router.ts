@@ -1,6 +1,7 @@
 import { BRIDGE_PROTOCOL_VERSION, BridgeMethods, type BridgeMethod, type GetInfoResult } from '@memory-catch/contract';
 import type { BridgeReply, CatchReply, CatchScope, ExtensionMessage, PopupStatus } from '../shared/messages';
 import { originOf, type ExtensionSettings } from '../shared/settings';
+import type { ApiClient } from '@memory-catch/client';
 import type { CaptureEngine } from './capture';
 import { isCapturableTab, isIdleTab, openUrls, toOpenTab } from './tabs';
 import type { Wal } from './wal';
@@ -11,6 +12,7 @@ export interface RouterDeps {
   wal: Wal;
   getSettings: () => Promise<ExtensionSettings>;
   checkServer: (serverUrl: string) => Promise<{ online: boolean; llmConfigured: boolean | null }>;
+  apiFor: (serverUrl: string) => Pick<ApiClient, 'getSession'>;
   now?: () => number;
 }
 
@@ -31,6 +33,8 @@ export class MessageRouter {
         return this.status(message.windowId);
       case 'popup.flush':
         return this.deps.engine.flushPending();
+      case 'popup.reopen':
+        return this.reopen(message.sessionId, message.windowId);
     }
   }
 
@@ -112,6 +116,18 @@ export class MessageRouter {
         openSessionPage: scope === 'window',
       });
       return { ok: true, outcome };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /** "Undo" for a capture: reopens the tabs of a session (the saved copies stay in the library). */
+  private async reopen(sessionId: number, windowId: number | undefined): Promise<{ ok: true; opened: number } | { ok: false; error: string }> {
+    try {
+      const { serverUrl } = await this.deps.getSettings();
+      const session = await this.deps.apiFor(serverUrl).getSession(sessionId);
+      const opened = await openUrls(this.deps.chrome, session.items.map((i) => i.url), { windowId, groupTitle: session.name ?? undefined });
+      return { ok: true, opened };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }

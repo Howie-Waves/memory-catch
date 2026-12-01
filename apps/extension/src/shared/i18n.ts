@@ -29,6 +29,8 @@ const zh = {
   sidePanelOffline: 'Memory-Catch 服务未启动',
   sidePanelOfflineHint: '在项目目录运行下面的命令，然后点"重试"：',
   retry: '重试',
+  undo: '撤销（重新打开）',
+  reopened: (n: number) => `已重新打开 ${n} 个标签页`,
 };
 
 const en: typeof zh = {
@@ -61,6 +63,8 @@ const en: typeof zh = {
   sidePanelOffline: 'Memory-Catch service is not running',
   sidePanelOfflineHint: 'Run this in the project folder, then press Retry:',
   retry: 'Retry',
+  undo: 'Undo (reopen)',
+  reopened: (n) => `Reopened ${n} tabs`,
 };
 
 const lang = typeof navigator !== 'undefined' && !navigator.language.toLowerCase().startsWith('zh') ? 'en' : 'zh';

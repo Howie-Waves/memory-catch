@@ -54,6 +54,10 @@ function setup(tabs: MockTab[], extract?: Parameters<typeof createChromeMock>[0]
     wal,
     getSettings: async () => DEFAULT_SETTINGS,
     checkServer: async () => ({ online: state.online, llmConfigured: true }),
+    apiFor: () => ({
+      getSession: async (id: number) =>
+        ({ id, name: '论文', items: state.requests.flatMap((r) => r.tabs).map((t, i) => ({ id: 100 + i, url: t.url })) }) as never,
+    }),
     now: () => Date.UTC(2026, 10, 30),
   });
   return { mock, wal, state, engine, router, fetchImpl };
@@ -176,6 +180,18 @@ describe('MessageRouter', () => {
     expect(state.requests[0]!.tabs.map((t) => t.url)).toEqual(['https://old.example']);
     await router.handle({ kind: 'popup.catch', scope: 'window', close: true, windowId: 1 }, { id: 'ext-id' });
     expect(state.requests[1]!.tabs.map((t) => t.url)).toEqual(['https://old.example', 'https://fresh.example']);
+  });
+});
+
+describe('undo', () => {
+  it('reopens the tabs of a session that was just caught', async () => {
+    const { mock, router, engine } = setup([tab(1, 'https://example.com/a'), tab(2, 'https://example.com/b'), tab(3, 'https://keep.example')]);
+    const outcome = await engine.captureTabs(mock.openTabs().slice(0, 2), { source: 'selection', close: true });
+    expect(mock.openTabs().map((t) => t.url)).toEqual(['https://keep.example']);
+    const reply = await router.handle({ kind: 'popup.reopen', sessionId: outcome.sessionId!, windowId: 1 }, { id: 'ext-id' });
+    expect(reply).toEqual({ ok: true, opened: 2 });
+    expect(mock.openTabs().map((t) => t.url)).toEqual(['https://keep.example', 'https://example.com/a', 'https://example.com/b']);
+    expect(mock.grouped.at(-1)).toMatchObject({ title: '论文' });
   });
 });
 

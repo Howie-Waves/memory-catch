@@ -47,11 +47,17 @@ async function refresh(): Promise<void> {
   render(await send<PopupStatus>({ kind: 'popup.status', windowId }));
 }
 
-function showResult(text: string, tone: 'ok' | 'warn'): void {
+let lastSessionId: number | null = null;
+
+function showResult(text: string, tone: 'ok' | 'warn', undoSessionId: number | null = null): void {
   const el = $('result');
   el.hidden = false;
-  el.textContent = text;
   el.dataset.tone = tone;
+  $('result-text').textContent = text;
+  lastSessionId = undoSessionId;
+  const undo = $('undo');
+  undo.textContent = t.undo;
+  undo.hidden = undoSessionId === null;
 }
 
 async function catchScope(scope: CatchScope): Promise<void> {
@@ -75,7 +81,11 @@ async function catchScope(scope: CatchScope): Promise<void> {
   } else if (reply.outcome.queued) {
     showResult(t.queued, 'warn');
   } else {
-    showResult(t.result(reply.outcome.captured, reply.outcome.closed, reply.outcome.skipped.length), 'ok');
+    showResult(
+      t.result(reply.outcome.captured, reply.outcome.closed, reply.outcome.skipped.length),
+      'ok',
+      reply.outcome.closed > 0 ? reply.outcome.sessionId : null,
+    );
     ($('note') as HTMLTextAreaElement).value = '';
   }
   await refresh().catch(() => undefined);
@@ -104,6 +114,12 @@ async function main(): Promise<void> {
     if (windowId !== undefined) void chrome.sidePanel.open({ windowId }).then(() => window.close());
   });
   $('sync-now').addEventListener('click', () => void send({ kind: 'popup.flush' }).then(refresh));
+  $('undo').addEventListener('click', async () => {
+    if (lastSessionId === null) return;
+    const reply = await send<{ ok: boolean; opened?: number; error?: string }>({ kind: 'popup.reopen', sessionId: lastSessionId, windowId });
+    showResult(reply.ok ? t.reopened(reply.opened ?? 0) : (reply.error ?? ''), reply.ok ? 'ok' : 'warn');
+    await refresh().catch(() => undefined);
+  });
   $('idle-hours').addEventListener('change', (event) => {
     void saveSettings({ idleHours: Number((event.target as HTMLSelectElement).value) }).then(refresh);
   });
