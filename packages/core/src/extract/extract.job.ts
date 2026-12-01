@@ -47,7 +47,8 @@ export function createExtractHandler(
   async function fullText(itemId: number, url: string): Promise<void> {
     const row = ctx.repos.items.getSummaryRow(itemId);
     if (!row || row.content_source === 'pdf') return; // the extension uploaded it meanwhile
-    const resource = await fetchResource(url, fetchOptions);
+    // a whole paper over a slow connection or proxy can take a while
+    const resource = await fetchResource(url, { timeoutMs: 120_000, ...fetchOptions });
     if (resource.kind !== 'pdf' || !resource.bytes) return; // paywalls answer with a login page
     const pdf = await extractPdf(resource.bytes);
     if (wordCount(pdf.text) <= row.word_count * 1.5) return;

@@ -2,7 +2,7 @@ import type { ApiClient } from '@memory-catch/client';
 import { MAX_PDF_BYTES, type CaptureTabInput, type CatchTabsResult, type SessionSource } from '@memory-catch/contract';
 import type { ExtensionSettings } from '../shared/settings';
 import { extractTabContent } from './extract';
-import { groupTitleOf, isWebUrl, isSelfUrl } from './tabs';
+import { groupTitleOf, isWebUrl, isSelfUrl, tabUrl } from './tabs';
 import type { Wal, WalEntry } from './wal';
 
 /** Tabs per request; large captures are split into several requests under one session key. */
@@ -62,7 +62,7 @@ export class CaptureEngine {
     const skipped: CatchTabsResult['skipped'] = [];
     const candidates: chrome.tabs.Tab[] = [];
     for (const tab of tabs) {
-      const url = tab.url ?? '';
+      const url = tabUrl(tab);
       if (tab.id === undefined || !isWebUrl(url)) skipped.push({ title: tab.title ?? url, url, reason: 'restricted' });
       else if (isSelfUrl(url, settings.serverUrl)) skipped.push({ title: tab.title ?? url, url, reason: 'self' });
       else candidates.push(tab);
@@ -125,9 +125,10 @@ export class CaptureEngine {
 
   private async toCaptureTab(tab: chrome.tabs.Tab, opts: CaptureOptions): Promise<CaptureTabInput> {
     const { content, title } = await extractTabContent(this.deps.chrome, tab, this.fetchImpl, this.deps.extractTimeoutMs);
+    const url = tabUrl(tab);
     return {
-      url: tab.url!,
-      title: (tab.title || title || tab.url!).slice(0, 1000),
+      url,
+      title: (tab.title || title || url).slice(0, 1000),
       ...(tab.favIconUrl && tab.favIconUrl.length < 20_000 ? { favIconUrl: tab.favIconUrl } : {}),
       ...(opts.note ? { note: opts.note.slice(0, 2000) } : {}),
       tabMeta: {

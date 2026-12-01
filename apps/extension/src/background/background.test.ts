@@ -122,6 +122,13 @@ describe('CaptureEngine', () => {
     expect(state.uploads).toEqual([{ itemId: 100, size: 6 }]);
   });
 
+  it('captures tabs whose first page is still loading by where they are going', async () => {
+    const { mock, engine, state } = setup([tab(1, '', { pendingUrl: 'https://slow.example.org/paper', status: 'loading', title: 'slow.example.org' })]);
+    const outcome = await engine.captureTabs(mock.openTabs().slice(), { source: 'window', close: true });
+    expect(outcome).toMatchObject({ captured: 1, closed: 1, skipped: [] });
+    expect(state.requests[0]!.tabs[0]).toMatchObject({ url: 'https://slow.example.org/paper', content: { kind: 'unavailable', reason: 'loading' } });
+  });
+
   it('degrades gracefully when the page cannot be read', async () => {
     const { mock, engine, state } = setup([tab(1, 'https://example.com/locked'), tab(2, 'https://example.com/slow')], (id) =>
       id === 1 ? new Error('Cannot access contents of the page') : 'hang',

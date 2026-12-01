@@ -44,7 +44,9 @@ export default async function setup() {
   for (const required of ['apps/server/dist/server.mjs', 'apps/web/dist/index.html', 'apps/extension/dist/manifest.json']) {
     if (!existsSync(join(root, required))) throw new Error(`${required} 不存在：先运行 pnpm build`);
   }
-  const endpoint = savedEndpoint();
+  // MEMORY_CATCH_REAL_DEMO_MODEL=1: real pages and extension, rule-based model (checks capture without spending tokens)
+  const demoModel = process.env.MEMORY_CATCH_REAL_DEMO_MODEL === '1';
+  const endpoint: Endpoint = demoModel ? { format: 'openai', baseUrl: 'http://127.0.0.1:9/v1', apiKey: null, model: 'demo' } : savedEndpoint();
   rmSync(REAL_TMP, { recursive: true, force: true });
   const home = join(REAL_TMP, 'home');
   mkdirSync(home, { recursive: true });
@@ -63,6 +65,7 @@ export default async function setup() {
   };
   if (endpoint.apiKey) env.MEMORY_CATCH_LLM_API_KEY = endpoint.apiKey;
   delete env.MEMORY_CATCH_FAKE_LLM;
+  if (demoModel) env.MEMORY_CATCH_FAKE_LLM = '1';
   delete env.MEMORY_CATCH_EMBEDDER;
 
   const log = createWriteStream(join(REAL_TMP, 'server.log'));
@@ -75,7 +78,7 @@ export default async function setup() {
   server.stderr!.pipe(log);
   await waitForHealth(30_000);
   // fail in seconds, not after a 10-minute wait, when the model can't be reached from here
-  const probe = await fetch(`${REAL_SERVER}/api/v1/settings/test-llm`, {
+  const probe = demoModel ? { ok: true, error: null } : await fetch(`${REAL_SERVER}/api/v1/settings/test-llm`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ endpoint: { format: endpoint.format, baseUrl: endpoint.baseUrl, model: endpoint.model, apiKey: endpoint.apiKey ?? '' } }),

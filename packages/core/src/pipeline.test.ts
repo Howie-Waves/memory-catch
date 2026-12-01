@@ -146,6 +146,25 @@ describe('enrichment', () => {
     await core.close();
   });
 
+  it('does not ask the model about pages that never loaded', async () => {
+    let calls = 0;
+    const llm = new ScriptedLlm(() => {
+      calls++;
+      return { text: enrichJson() };
+    });
+    const { core } = createTestCore({ llm });
+    const id = core.capture.capture(
+      captureRequest([{ url: 'https://huggingface.co/papers/2502.11089', title: 'huggingface.co', content: { kind: 'unavailable', reason: 'loading' } }]),
+    ).results[0]!.itemId!;
+    core.repos.jobs.cancelQueued('extract', id);
+    core.repos.items.update(id, { extract_state: 'failed', last_error: '抓取正文失败：huggingface.co 响应超时' });
+    core.runner.schedule('enrich', { itemId: id });
+    await core.runner.drain();
+    expect(calls).toBe(0);
+    expect(core.items.get(id).processing).toMatchObject({ enrich: 'skipped', error: '抓取正文失败：huggingface.co 响应超时' });
+    await core.close();
+  });
+
   it('retries with less text when the model context is too small', async () => {
     const longText = `${SAMPLE_PAGES.sparse.text} `.repeat(40);
     const llm = new ScriptedLlm((req) => {

@@ -4,6 +4,9 @@ export interface MockTab {
   id: number;
   windowId: number;
   url: string;
+  /** Where a tab whose first page has not arrived yet is going (its `url` is still empty). */
+  pendingUrl?: string;
+  status?: 'loading' | 'complete' | 'unloaded';
   title?: string;
   active?: boolean;
   pinned?: boolean;

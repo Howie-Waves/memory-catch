@@ -21,7 +21,7 @@ export type HtmlContent = z.infer<typeof HtmlContent>;
 /** The tab shows a PDF; the extension uploads the bytes afterwards (PUT /items/:id/pdf). */
 export const PdfContent = z.object({ kind: z.literal('pdf') });
 
-export const UnavailableReason = z.enum(['discarded', 'restricted', 'error', 'timeout']);
+export const UnavailableReason = z.enum(['discarded', 'restricted', 'error', 'timeout', 'loading']);
 export type UnavailableReason = z.infer<typeof UnavailableReason>;
 
 /** No content could be read in the browser; the server will try to fetch the page itself. */

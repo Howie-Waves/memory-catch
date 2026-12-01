@@ -134,3 +134,31 @@ describe('session previews', () => {
     expect(sessions.get(session!.id).items.map((i) => i.id)).toContain(ids.webhook);
   });
 });
+
+describe('query concepts', () => {
+  it('keeps short Chinese compounds together and splits everything else', async () => {
+    const { queryConcepts } = await import('./search.service');
+    expect(queryConcepts('位置编码')).toEqual(['"位置 编码"']);
+    expect(queryConcepts('react 状态管理')).toEqual(['"react"*', '"状态 管理"']);
+    const clause = queryConcepts('它的核心思路是什么');
+    expect(clause.every((c) => !c.includes(' '))).toBe(true); // a clause, not a compound
+  });
+});
+
+describe('keyword coverage', () => {
+  it('ranks a page with the compound above one that merely contains its parts', async () => {
+    await setup();
+    const res = new CaptureService(t.ctx).capture(
+      captureRequest([
+        htmlTab('https://example.com/pe', 'Transformer 笔记', '自注意力本身不区分顺序，所以要加入位置编码，常见的有正弦位置编码和旋转位置编码。'),
+        htmlTab('https://example.com/misc', '杂记', `这个按钮的位置可以调整。文件默认使用 UTF-8 编码保存。${'其他内容。'.repeat(20)}`),
+      ]),
+    );
+    const [pe, misc] = res.results.map((r) => r.itemId!);
+    for (const id of [pe!, misc!]) await embeddings.indexItem(id);
+    const hits = (await search.search({ q: '位置编码' })).hits;
+    expect(hits[0]!.item.id).toBe(pe);
+    expect(hits[0]!.matchedBy).toContain('keyword');
+    expect(hits.find((h) => h.item.id === misc)?.matchedBy ?? []).not.toContain('keyword');
+  });
+});

@@ -114,3 +114,22 @@ export function cleanTitle(title: string, siteName?: string): string {
   t = t.trim();
   return t.length >= 2 ? t : original;
 }
+
+/**
+ * True when a title is only a stand-in — the URL, the bare host (what a loading tab shows), a file
+ * name or an arXiv id — so a real title may replace it and there is nothing to understand from it.
+ */
+export function isPlaceholderTitle(title: string, url: string): boolean {
+  const t = title.trim();
+  if (!t || t === url) return true;
+  if (/\.pdf$/i.test(t)) return true;
+  if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(t)) return true;
+  try {
+    const parsed = new URL(url);
+    if (t === parsed.host || t === parsed.hostname || t === parsed.hostname.replace(/^www\./, '') || t === `${parsed.host}${parsed.pathname}`) return true;
+    const last = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).at(-1) ?? '');
+    return t === last;
+  } catch {
+    return false;
+  }
+}

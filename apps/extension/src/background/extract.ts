@@ -1,5 +1,5 @@
 import type { CaptureContent, ItemMeta } from '@memory-catch/contract';
-import { looksLikePdfUrl } from './tabs';
+import { looksLikePdfUrl, tabUrl } from './tabs';
 
 /** What the injected extractor returns (see src/content/extractor.ts). */
 export type ExtractorResult =
@@ -60,9 +60,11 @@ export async function extractTabContent(
   fetchImpl: typeof fetch = fetch,
   timeoutMs: number = EXTRACT_TIMEOUT_MS,
 ): Promise<{ content: CaptureContent; title?: string }> {
-  const url = tab.url ?? '';
+  const url = tabUrl(tab);
   if (tab.discarded || tab.status === 'unloaded') return { content: { kind: 'unavailable', reason: 'discarded' } };
   if (looksLikePdfUrl(url)) return { content: { kind: 'pdf' } };
+  // the first page has not arrived yet (slow site): nothing to read here, the server fetches it
+  if (!tab.url && tab.pendingUrl) return { content: { kind: 'unavailable', reason: 'loading' } };
   try {
     const result = await timeout(injectAndExtract(chromeApi, tab.id!), timeoutMs);
     if (!result) throw new Error('extractor returned nothing');

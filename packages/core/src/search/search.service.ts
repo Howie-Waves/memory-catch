@@ -16,6 +16,33 @@ const RRF_K = 60;
 const LIST_WEIGHTS = { item: 1.0, chunk: 0.9, vector: 1.0 };
 /** BM25 column weights for items_fts(title, summary, keywords, tags, note, url). */
 const ITEM_FTS_WEIGHTS = '5.0, 3.0, 3.0, 3.0, 4.0, 1.0';
+/** Query words looked at for coverage (the rest still take part in BM25). */
+const COVERAGE_TERMS = 8;
+/** A keyword hit is labelled "keyword" only when it covers at least this much of the query. */
+const KEYWORD_LABEL_COVERAGE = 0.5;
+const HAN = /\p{Script=Han}/u;
+
+/**
+ * The ideas in a query, as FTS queries. A short Chinese compound stays one idea that must appear as a
+ * phrase — "位置编码" is not 位置 + 编码 anywhere in a long page; other words count on their own.
+ */
+export function queryConcepts(q: string): string[] {
+  const out: string[] = [];
+  for (const chunk of q.split(/[\s,，。.!！?？;；:：、()（）"“”'‘’]+/u).filter(Boolean)) {
+    const words = queryTerms(chunk);
+    // a compound is short, all Chinese, and made only of its words (a clause like "它的核心思路是什么" loses fillers)
+    const compound = words.length >= 2 && chunk.length <= 6 && words.join('') === chunk && words.every((w) => HAN.test(w));
+    if (compound) {
+      out.push(`"${words.join(' ')}"`);
+    } else {
+      for (const word of words) {
+        const query = buildFtsQuery([word], { prefixLast: true });
+        if (query) out.push(query);
+      }
+    }
+  }
+  return [...new Set(out)];
+}
 
 export function toFilterSpec(filters: ItemFiltersInput): ItemFilterSpec {
   return {
@@ -67,14 +94,21 @@ export class SearchService {
     };
 
     if (ftsQuery && allowed.size) {
+      const coverage = this.coverage(queryConcepts(opts.q));
+      // pages covering more of the query (by rare words) come first and count for more
+      const byCoverage = <T>(rows: T[], idOf: (row: T) => number) =>
+        rows
+          .map((row, bm25Rank) => ({ row, bm25Rank, cover: coverage(idOf(row)) }))
+          .sort((a, b) => b.cover - a.cover || a.bm25Rank - b.bm25Rank);
+
       const itemRows = this.safeQuery<{ id: number }>(
         `SELECT rowid AS id FROM items_fts WHERE items_fts MATCH ? ORDER BY bm25(items_fts, ${ITEM_FTS_WEIGHTS}) LIMIT 200`,
         ftsQuery,
       );
       let rank = 0;
-      for (const row of itemRows) {
+      for (const { row, cover } of byCoverage(itemRows, (r) => r.id)) {
         if (!allowed.has(row.id)) continue;
-        add(row.id, ++rank, LIST_WEIGHTS.item, { keyword: true });
+        add(row.id, ++rank, LIST_WEIGHTS.item * cover * cover, { keyword: cover >= KEYWORD_LABEL_COVERAGE });
         if (rank >= 50) break;
       }
 
@@ -85,10 +119,10 @@ export class SearchService {
       );
       const seen = new Set<number>();
       rank = 0;
-      for (const row of chunkRows) {
+      for (const { row, cover } of byCoverage(chunkRows, (r) => r.item_id)) {
         if (!allowed.has(row.item_id) || seen.has(row.item_id)) continue;
         seen.add(row.item_id);
-        add(row.item_id, ++rank, LIST_WEIGHTS.chunk, { keyword: true, chunkId: row.chunk_id });
+        add(row.item_id, ++rank, LIST_WEIGHTS.chunk * cover * cover, { keyword: cover >= KEYWORD_LABEL_COVERAGE, chunkId: row.chunk_id });
         if (rank >= 50) break;
       }
     }
@@ -112,6 +146,29 @@ export class SearchService {
     const ranked = [...candidates.values()].sort((a, b) => b.score - a.score).slice(0, limit);
     const hits = this.toHits(ranked, terms);
     return { hits, tookMs: Math.round(performance.now() - started), semantic };
+  }
+
+  /**
+   * How much of the query a page covers, 0..1: the share of the query's words it contains, each word
+   * weighted by rarity (IDF), so "稀疏 注意力" outweighs "核心". Words no page contains are left out —
+   * they say nothing about which page fits ("我收藏过一篇…" has a few of those).
+   */
+  private coverage(concepts: string[]): (itemId: number) => number {
+    const considered = concepts.slice(0, COVERAGE_TERMS);
+    if (!considered.length) return () => 1;
+    const total = Math.max(1, this.ctx.repos.items.countByStatus().total);
+    const sets = considered.map((query) => {
+      const ids = this.safeQuery<{ id: number }>('SELECT rowid AS id FROM items_fts WHERE items_fts MATCH ?', query).map((r) => r.id);
+      const chunkIds = this.safeQuery<{ id: number }>(
+        'SELECT DISTINCT c.item_id AS id FROM chunks_fts f JOIN chunks c ON c.id = f.rowid WHERE chunks_fts MATCH ?',
+        query,
+      ).map((r) => r.id);
+      return new Set([...ids, ...chunkIds]);
+    });
+    const known = sets.map((set) => (set.size ? Math.log(1 + (total + 1) / (set.size + 1)) : 0));
+    const sum = known.reduce((a, b) => a + b, 0);
+    if (!sum) return () => 0; // the library has none of the query's ideas: keyword hits are coincidental
+    return (itemId) => sets.reduce((acc, set, i) => acc + (set.has(itemId) ? known[i]! : 0), 0) / sum;
   }
 
   private toHits(ranked: Candidate[], terms: string[]): SearchHit[] {

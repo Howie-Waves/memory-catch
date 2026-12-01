@@ -8,7 +8,7 @@ import {
   type ItemMeta,
   type ItemSummary,
 } from '@memory-catch/contract';
-import { cleanTitle, guessKind } from '../capture/heuristics';
+import { cleanTitle, guessKind, isPlaceholderTitle } from '../capture/heuristics';
 import type { CoreContext } from '../context';
 import { extractPdf, looksLikePdf } from '../extract/pdf';
 import type { ItemPatch } from '../repo/items.repo';
@@ -68,19 +68,6 @@ function cleanFavicon(url: string | undefined): string | null {
   return url;
 }
 
-/** True when the current title is just a URL, file name or arXiv id — i.e. worth replacing. */
-function isPlaceholderTitle(title: string, url: string): boolean {
-  const t = title.trim();
-  if (!t || t === url) return true;
-  if (/\.pdf$/i.test(t)) return true;
-  if (/^\d{4}\.\d{4,5}(v\d+)?$/.test(t)) return true;
-  try {
-    const last = decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '');
-    return t === last;
-  } catch {
-    return false;
-  }
-}
 
 export class CaptureService {
   constructor(private readonly ctx: CoreContext) {}

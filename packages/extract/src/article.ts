@@ -26,11 +26,24 @@ export interface ExtractOptions {
   isHidden?: (el: Element) => boolean;
 }
 
-/** The browser's own visibility check, when `doc` is a live page in a browser that has it. */
+/**
+ * On a live page in a real browser: is the element display:none? Deliberately not checkVisibility():
+ * that also says "invisible" for display:contents wrappers (MDN's <main> is one) whose children show.
+ */
 function liveHiddenCheck(doc: Document): ((el: Element) => boolean) | null {
-  type Checkable = Element & { checkVisibility?: () => boolean };
-  if (typeof (doc.documentElement as Checkable | null)?.checkVisibility !== 'function') return null;
-  return (el) => !(el as Checkable).checkVisibility!();
+  const view = doc.defaultView;
+  // checkVisibility only exists in real browsers; server-side DOMs (linkedom) cannot compute styles
+  if (!view?.getComputedStyle || typeof (doc.documentElement as Element & { checkVisibility?: unknown } | null)?.checkVisibility !== 'function') return null;
+  return (el) => view.getComputedStyle(el).display === 'none';
+}
+
+/**
+ * Readability drops elements whose class or id sounds like page chrome (sidebar, header, menu…) and
+ * exempts <body> but not <html> — so <html class="sidebar-visible"> (every mdBook site) throws the
+ * whole page away. The root's own attributes never describe content.
+ */
+function neutralRoot(doc: Document): void {
+  for (const name of ['class', 'id', 'role']) doc.documentElement?.removeAttribute(name);
 }
 
 /**
@@ -73,6 +86,7 @@ export function extractArticle(doc: Document, opts: ExtractOptions = {}): Extrac
   const visible = doc.cloneNode(true) as Document;
   const isHidden = opts.isHidden ?? liveHiddenCheck(doc);
   if (isHidden) pruneUnrendered(doc, visible, isHidden);
+  neutralRoot(visible);
 
   let article: ReturnType<Readability['parse']>;
   try {

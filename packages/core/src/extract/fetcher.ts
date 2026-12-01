@@ -36,17 +36,40 @@ function decode(bytes: Uint8Array, charset: string): string {
  * Server-side download used when the browser could not provide content
  * (discarded tabs, links captured from the context menu, PDFs not uploaded).
  */
+/** Turns Node's terse network errors ("fetch failed") into something a person can act on. */
+export function describeNetworkError(error: unknown, url: string): string {
+  const host = (() => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  })();
+  const e = error as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+  const code = e.cause?.code ?? '';
+  if (e.name === 'TimeoutError' || e.name === 'AbortError' || /timeout/i.test(code)) return `${host} 响应超时（网络慢，或需要代理）`;
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `找不到 ${host}（域名解析失败，检查网络）`;
+  if (code === 'ECONNREFUSED') return `${host} 拒绝连接（若用了代理，检查代理软件是否在运行）`;
+  if (code === 'ECONNRESET' || code.startsWith('ERR_SSL') || code.startsWith('UND_ERR')) return `与 ${host} 的连接被中断（网络或代理问题）`;
+  return `连不上 ${host}：${e.cause?.message ?? e.message ?? '网络错误'}`;
+}
+
 export async function fetchResource(url: string, opts: FetchOptions = {}): Promise<FetchedResource> {
   const maxBytes = opts.maxBytes ?? 20 * 1024 * 1024;
-  const response = await (opts.fetchImpl ?? fetch)(url, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
-    headers: {
-      'user-agent': USER_AGENT,
-      accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8',
-      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    },
-  });
+  let response: Response;
+  try {
+    response = await (opts.fetchImpl ?? fetch)(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8',
+        'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      },
+    });
+  } catch (error) {
+    throw new Error(describeNetworkError(error, url), { cause: error });
+  }
   if (!response.ok) {
     const message = `下载页面失败：HTTP ${response.status}`;
     // missing pages and pages behind a login will not appear by retrying

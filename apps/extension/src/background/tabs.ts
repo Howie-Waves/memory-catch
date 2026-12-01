@@ -1,6 +1,11 @@
 import type { OpenTab } from '@memory-catch/contract';
 import { originOf } from '../shared/settings';
 
+/** The tab's address — for a tab whose first page is still loading, where it is going (pendingUrl). */
+export function tabUrl(tab: chrome.tabs.Tab): string {
+  return tab.url || tab.pendingUrl || '';
+}
+
 export function isWebUrl(url: string | undefined): url is string {
   if (!url) return false;
   return url.startsWith('http://') || url.startsWith('https://');
@@ -12,7 +17,8 @@ export function isSelfUrl(url: string, serverUrl: string): boolean {
 
 /** Tabs worth offering for capture: web pages that are not Memory-Catch itself. */
 export function isCapturableTab(tab: chrome.tabs.Tab, serverUrl: string): boolean {
-  return isWebUrl(tab.url) && !isSelfUrl(tab.url, serverUrl);
+  const url = tabUrl(tab);
+  return isWebUrl(url) && !isSelfUrl(url, serverUrl);
 }
 
 /** Idle = not visited for `hours`, and not active, pinned or playing audio. */
@@ -45,7 +51,7 @@ export async function toOpenTab(chromeApi: typeof chrome, tab: chrome.tabs.Tab):
     tabId: tab.id!,
     windowId: tab.windowId,
     title: tab.title ?? '',
-    url: tab.url ?? '',
+    url: tabUrl(tab),
     favIconUrl: tab.favIconUrl && tab.favIconUrl.length < 20_000 ? tab.favIconUrl : undefined,
     active: Boolean(tab.active),
     pinned: Boolean(tab.pinned),

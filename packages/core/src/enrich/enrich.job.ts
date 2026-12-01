@@ -10,6 +10,7 @@ import type { CaptureService } from '../services/capture.service';
 import type { SessionsService } from '../services/sessions.service';
 import type { SettingsService } from '../services/settings.service';
 import { errorMessage } from '../util/errors';
+import { isPlaceholderTitle } from '../capture/heuristics';
 import { parseEnrichment, type Enrichment } from './parse';
 import { enrichSystemPrompt, enrichUserPrompt, REPAIR_PROMPT, sessionNameSystemPrompt, type EnrichInput } from './prompt';
 
@@ -95,6 +96,12 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
       }
       const contentHash = row.text_hash ?? 'no-text';
       if (!payload.force && row.enrich_state === 'done' && row.enriched_hash === contentHash) return;
+      if (!row.text && isPlaceholderTitle(row.title, row.url)) {
+        // no text and no real title (the page never loaded): the model could only guess from the URL
+        repos.items.update(itemId, { enrich_state: 'skipped', updated_at: clock.now() });
+        capture.emitItems([itemId]);
+        return;
+      }
       const outage = waitForModel(llm, client);
       if (outage) {
         if (row.enrich_state !== 'pending') {

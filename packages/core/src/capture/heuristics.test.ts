@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTitle } from './heuristics';
+import { cleanTitle, isPlaceholderTitle } from './heuristics';
 
 describe('cleanTitle', () => {
   it.each([
@@ -23,5 +23,16 @@ describe('cleanTitle', () => {
     expect(cleanTitle('异步编程基础 - Rust 程序设计语言 简体中文版', undefined)).toBe('异步编程基础 - Rust 程序设计语言 简体中文版');
     expect(cleanTitle('Hacker News', undefined)).toBe('Hacker News');
     expect(cleanTitle('Docs - Wikipedia', undefined)).toBe('Docs');
+  });
+});
+
+describe('isPlaceholderTitle', () => {
+  it('recognises stand-in titles', () => {
+    const url = 'https://huggingface.co/papers/2502.11089';
+    for (const title of ['', url, 'huggingface.co', 'huggingface.co/papers/2502.11089', '2502.11089', 'paper.pdf']) {
+      expect(isPlaceholderTitle(title, url)).toBe(true);
+    }
+    expect(isPlaceholderTitle('www.example.com', 'https://www.example.com/')).toBe(true);
+    expect(isPlaceholderTitle('Native Sparse Attention', url)).toBe(false);
   });
 });

@@ -68,6 +68,21 @@ describe('extractArticle', () => {
     expect(result.text).toContain('执行器会在 Future 可以继续时轮询它');
   });
 
+  it('reads pages whose <html> class sounds like page chrome (mdBook: "sidebar-visible")', () => {
+    const toc = Array.from({ length: 40 }, (_, i) => `<li><a href="ch${i}.html">${i + 1}. 第 ${i + 1} 章 标题</a></li>`).join('');
+    const page = `<!doctype html><html lang="zh-CN" class="sidebar-visible js light"><head><title>异步编程基础</title></head><body>
+      <div id="mdbook-body-container">
+        <nav id="mdbook-sidebar" class="sidebar" aria-label="Table of contents"><mdbook-sidebar-scrollbox class="sidebar-scrollbox"><ol class="chapter">${toc}</ol></mdbook-sidebar-scrollbox></nav>
+        <div id="mdbook-page-wrapper" class="page-wrapper"><div class="page"><div id="mdbook-content" class="content"><main>
+          <h1>异步编程基础：Async、Await、Future 与 Stream</h1>
+          ${Array.from({ length: 6 }, (_, i) => `<p>第 ${i + 1} 段：许多操作需要等待一段时间才能完成，例如网络请求和文件读写。异步编程让程序在等待时可以去做别的事情，Rust 用 Future 和 async/await 语法来表达这种并发。</p>`).join('\n')}
+        </main></div></div></div>
+      </div></body></html>`;
+    const result = extractArticle(doc(page));
+    expect(result.text.startsWith('异步编程基础')).toBe(true);
+    expect(result.text).not.toContain('第 40 章 标题');
+  });
+
   it('trusts the text over a template lang attribute', () => {
     expect(extractArticle(doc(BOOK), { isHidden: hiddenByClass }).lang).toBe('zh');
     expect(extractArticle(doc(BLOG)).lang).toBe('en');
