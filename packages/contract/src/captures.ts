@@ -2,10 +2,8 @@ import { z } from 'zod';
 import { SessionSource } from './common';
 import { ItemMeta } from './items';
 
-/** Hard cap on extracted text the extension sends per tab. */
-export const MAX_CAPTURE_TEXT_CHARS = 500_000;
-/** Max tabs per capture request; the extension batches larger captures under one clientSessionKey. */
-export const MAX_TABS_PER_CAPTURE = 20;
+import { MAX_CAPTURE_TEXT_CHARS, MAX_TABS_PER_CAPTURE } from './constants';
+export { MAX_CAPTURE_TEXT_CHARS, MAX_PDF_BYTES, MAX_TABS_PER_CAPTURE } from './constants';
 
 export const HtmlContent = z.object({
   kind: z.literal('html'),
@@ -86,4 +84,3 @@ export const CaptureResponse = z.object({
 });
 export type CaptureResponse = z.infer<typeof CaptureResponse>;
 
-export const MAX_PDF_BYTES = 50 * 1024 * 1024;

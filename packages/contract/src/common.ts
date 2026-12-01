@@ -1,9 +1,6 @@
 import { z } from 'zod';
 
-export const APP_NAME = 'memory-catch';
-export const API_VERSION = 'v1';
-export const API_BASE = '/api/v1';
-export const DEFAULT_PORT = 7749;
+export { APP_NAME, API_VERSION, API_BASE, DEFAULT_PORT } from './constants';
 
 /** What kind of resource a saved page is. */
 export const ItemKind = z.enum([

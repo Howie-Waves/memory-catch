@@ -1,10 +1,5 @@
-import {
-  BRIDGE_EXT_SOURCE,
-  BRIDGE_WEB_SOURCE,
-  type BridgeMethod,
-  type BridgeParams,
-  type BridgeResult,
-} from '@memory-catch/contract';
+import { BRIDGE_EXT_SOURCE, BRIDGE_WEB_SOURCE } from '@memory-catch/contract/constants';
+import type { BridgeMethod, BridgeParams, BridgeResult } from '@memory-catch/contract';
 
 export class BridgeError extends Error {
   constructor(

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Memory-Catch</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <section id="offline" class="offline" hidden>
+      <img src="../icons/icon-48.png" alt="" width="40" height="40" />
+      <h1 id="offline-title"></h1>
+      <p id="offline-hint"></p>
+      <pre><code>pnpm start</code></pre>
+      <button id="retry" type="button"></button>
+    </section>
+    <iframe id="app" title="Memory-Catch" hidden></iframe>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

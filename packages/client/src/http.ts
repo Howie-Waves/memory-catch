@@ -1,4 +1,4 @@
-import { API_BASE } from '@memory-catch/contract';
+import { API_BASE } from '@memory-catch/contract/constants';
 
 /** Error returned by the Memory-Catch API (or a network failure, status 0). */
 export class ApiError extends Error {

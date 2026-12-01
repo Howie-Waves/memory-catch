@@ -1,0 +1,39 @@
+import type { CaptureTabInput, SessionSource } from '@memory-catch/contract';
+
+/** A capture persisted locally before it is sent, so closing tabs never loses them. */
+export interface WalEntry {
+  key: string;
+  source: SessionSource;
+  sessionName?: string;
+  tabs: CaptureTabInput[];
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+}
+
+const PREFIX = 'wal:';
+
+/** Write-ahead log in chrome.storage.local (the extension holds `unlimitedStorage`). */
+export class Wal {
+  constructor(private readonly storage: chrome.storage.StorageArea) {}
+
+  async put(entry: WalEntry): Promise<void> {
+    await this.storage.set({ [PREFIX + entry.key]: entry });
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.storage.remove(PREFIX + key);
+  }
+
+  async list(): Promise<WalEntry[]> {
+    const all = await this.storage.get(null);
+    return Object.entries(all)
+      .filter(([key]) => key.startsWith(PREFIX))
+      .map(([, value]) => value as WalEntry)
+      .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async count(): Promise<number> {
+    return (await this.list()).length;
+  }
+}

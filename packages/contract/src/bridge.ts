@@ -8,9 +8,8 @@ import { SessionSource } from './common';
  * Transport A (normal tab): window.postMessage <-> extension content script <-> chrome.runtime
  * Transport B (side panel):  iframe parent.postMessage <-> side panel host page (extension page)
  */
-export const BRIDGE_WEB_SOURCE = 'memory-catch-web';
-export const BRIDGE_EXT_SOURCE = 'memory-catch-ext';
-export const BRIDGE_PROTOCOL_VERSION = 1;
+import { BRIDGE_EXT_SOURCE, BRIDGE_WEB_SOURCE } from './constants';
+export { BRIDGE_EXT_SOURCE, BRIDGE_PROTOCOL_VERSION, BRIDGE_WEB_SOURCE } from './constants';
 
 export const GetInfoParams = z.object({});
 export const GetInfoResult = z.object({

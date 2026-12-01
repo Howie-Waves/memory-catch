@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Memory-Catch</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <img src="../icons/icon-32.png" alt="" width="24" height="24" />
+      <div class="brand">
+        <strong>Memory-Catch</strong>
+        <span id="status" class="status" data-state="checking">…</span>
+      </div>
+      <button id="open-library" class="link" type="button"></button>
+    </header>
+
+    <p id="stats" class="stats"></p>
+
+    <section class="actions">
+      <button id="catch-tab" class="primary" type="button"></button>
+      <textarea id="note" rows="2" maxlength="500"></textarea>
+      <button id="catch-window" type="button"><span class="label"></span><span id="window-count" class="count"></span></button>
+      <div class="row">
+        <button id="catch-idle" type="button"><span class="label"></span><span id="idle-count" class="count"></span></button>
+        <select id="idle-hours" aria-label="idle threshold">
+          <option value="6"></option>
+          <option value="24"></option>
+          <option value="72"></option>
+          <option value="168"></option>
+        </select>
+      </div>
+      <label class="toggle"><input id="close-after" type="checkbox" /> <span id="close-after-label"></span></label>
+    </section>
+
+    <p id="result" class="result" role="status" hidden></p>
+    <p id="model-hint" class="hint" hidden></p>
+
+    <section id="sync" class="sync" hidden>
+      <span id="sync-text"></span>
+      <button id="sync-now" class="link" type="button"></button>
+    </section>
+
+    <footer class="footer">
+      <button id="open-sidepanel" class="link" type="button"></button>
+      <details>
+        <summary id="settings-label">⚙</summary>
+        <label class="field"><span id="server-url-label"></span><input id="server-url" type="url" spellcheck="false" /></label>
+        <button id="save-settings" type="button"></button>
+      </details>
+    </footer>
+    <script src="popup.js"></script>
+  </body>
+</html>

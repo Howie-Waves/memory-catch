@@ -1,0 +1,210 @@
+import type { ApiClient } from '@memory-catch/client';
+import { MAX_PDF_BYTES, type CaptureTabInput, type CatchTabsResult, type SessionSource } from '@memory-catch/contract';
+import type { ExtensionSettings } from '../shared/settings';
+import { extractTabContent } from './extract';
+import { groupTitleOf, isWebUrl, isSelfUrl } from './tabs';
+import type { Wal, WalEntry } from './wal';
+
+/** Tabs per request; large captures are split into several requests under one session key. */
+const BATCH = 10;
+const EXTRACT_CONCURRENCY = 4;
+
+export interface EngineDeps {
+  chrome: typeof chrome;
+  wal: Wal;
+  getSettings: () => Promise<ExtensionSettings>;
+  apiFor: (serverUrl: string) => Pick<ApiClient, 'capture' | 'uploadPdf'>;
+  fetchImpl?: typeof fetch;
+  extractTimeoutMs?: number;
+  uuid?: () => string;
+  /** Called whenever the pending queue may have changed (badge refresh). */
+  onQueueChange?: () => void;
+}
+
+export interface CaptureOptions {
+  source: SessionSource;
+  close: boolean;
+  sessionName?: string;
+  note?: string;
+  /** Show the new session in Memory-Catch afterwards (used for "catch window"). */
+  openSessionPage?: boolean;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Captures tabs: extract content → persist to the local WAL → send to the
+ * server → close tabs. Tabs are only ever closed after their content is
+ * persisted (server acknowledgement or local WAL), so nothing is lost when the
+ * service is down.
+ */
+export class CaptureEngine {
+  private readonly fetchImpl: typeof fetch;
+  private flushing: Promise<{ flushed: number; failed: number }> | null = null;
+
+  constructor(private readonly deps: EngineDeps) {
+    this.fetchImpl = deps.fetchImpl ?? ((input, init) => fetch(input, init));
+  }
+
+  async captureTabs(tabs: chrome.tabs.Tab[], opts: CaptureOptions): Promise<CatchTabsResult> {
+    const settings = await this.deps.getSettings();
+    const skipped: CatchTabsResult['skipped'] = [];
+    const candidates: chrome.tabs.Tab[] = [];
+    for (const tab of tabs) {
+      const url = tab.url ?? '';
+      if (tab.id === undefined || !isWebUrl(url)) skipped.push({ title: tab.title ?? url, url, reason: 'restricted' });
+      else if (isSelfUrl(url, settings.serverUrl)) skipped.push({ title: tab.title ?? url, url, reason: 'self' });
+      else candidates.push(tab);
+    }
+    if (!candidates.length) return { sessionId: null, captured: 0, skipped, closed: 0, queued: false };
+
+    const captureTabs = await mapLimit(candidates, EXTRACT_CONCURRENCY, (tab) => this.toCaptureTab(tab, opts));
+    const entry: WalEntry = {
+      key: this.deps.uuid?.() ?? crypto.randomUUID(),
+      source: opts.source,
+      sessionName: opts.sessionName,
+      tabs: captureTabs,
+      createdAt: Date.now(),
+      attempts: 0,
+    };
+    await this.deps.wal.put(entry);
+
+    let sessionId: number | null = null;
+    let queued = false;
+    try {
+      sessionId = await this.send(entry, settings.serverUrl);
+    } catch (error) {
+      queued = true;
+      await this.deps.wal.put({ ...entry, attempts: 1, lastError: error instanceof Error ? error.message : String(error) });
+    }
+    this.deps.onQueueChange?.();
+
+    const closed = opts.close ? await this.closeTabs(candidates, sessionId, settings.serverUrl, Boolean(opts.openSessionPage)) : 0;
+    if (!opts.close && opts.openSessionPage && sessionId !== null) {
+      await this.deps.chrome.tabs.create({ url: `${settings.serverUrl}/sessions/${sessionId}` });
+    }
+    return { sessionId, captured: candidates.length, skipped, closed, queued };
+  }
+
+  /** Retries every capture still waiting in the WAL. Safe to call concurrently. */
+  flushPending(): Promise<{ flushed: number; failed: number }> {
+    this.flushing ??= this.doFlush().finally(() => {
+      this.flushing = null;
+    });
+    return this.flushing;
+  }
+
+  private async doFlush(): Promise<{ flushed: number; failed: number }> {
+    const { serverUrl } = await this.deps.getSettings();
+    let flushed = 0;
+    let failed = 0;
+    for (const entry of await this.deps.wal.list()) {
+      try {
+        await this.send(entry, serverUrl);
+        flushed++;
+      } catch (error) {
+        failed++;
+        await this.deps.wal.put({ ...entry, attempts: entry.attempts + 1, lastError: error instanceof Error ? error.message : String(error) });
+        if (error instanceof Error && /无法连接|network/i.test(error.message)) break; // server still down
+      }
+    }
+    if (flushed || failed) this.deps.onQueueChange?.();
+    return { flushed, failed };
+  }
+
+  private async toCaptureTab(tab: chrome.tabs.Tab, opts: CaptureOptions): Promise<CaptureTabInput> {
+    const { content, title } = await extractTabContent(this.deps.chrome, tab, this.fetchImpl, this.deps.extractTimeoutMs);
+    return {
+      url: tab.url!,
+      title: (tab.title || title || tab.url!).slice(0, 1000),
+      ...(tab.favIconUrl && tab.favIconUrl.length < 20_000 ? { favIconUrl: tab.favIconUrl } : {}),
+      ...(opts.note ? { note: opts.note.slice(0, 2000) } : {}),
+      tabMeta: {
+        tabId: tab.id,
+        windowId: tab.windowId,
+        pinned: Boolean(tab.pinned),
+        ...(tab.lastAccessed ? { lastAccessed: tab.lastAccessed } : {}),
+        groupTitle: await groupTitleOf(this.deps.chrome, tab.groupId),
+        closed: opts.close,
+      },
+      content,
+    };
+  }
+
+  /** Sends one WAL entry (in batches), uploads PDFs, then removes the entry. Returns the session id. */
+  private async send(entry: WalEntry, serverUrl: string): Promise<number> {
+    const api = this.deps.apiFor(serverUrl);
+    let sessionId: number | null = null;
+    const pdfUploads: { itemId: number; url: string }[] = [];
+    for (let i = 0; i < entry.tabs.length; i += BATCH) {
+      const batch = entry.tabs.slice(i, i + BATCH);
+      const response = await api.capture({ clientSessionKey: entry.key, source: entry.source, sessionName: entry.sessionName, tabs: batch });
+      sessionId = response.sessionId;
+      for (const result of response.results) {
+        if (result.needsPdfUpload && result.itemId !== null) pdfUploads.push({ itemId: result.itemId, url: batch[result.index]!.url });
+      }
+    }
+    await this.deps.wal.delete(entry.key);
+    for (const upload of pdfUploads) await this.uploadPdf(api, upload.itemId, upload.url);
+    return sessionId!;
+  }
+
+  /** Best effort: the server downloads the PDF itself if this fails. */
+  private async uploadPdf(api: Pick<ApiClient, 'uploadPdf'>, itemId: number, url: string): Promise<void> {
+    try {
+      const response = await this.fetchImpl(url, { credentials: 'include', signal: AbortSignal.timeout(60_000) });
+      if (!response.ok) return;
+      const length = Number(response.headers.get('content-length') ?? 0);
+      if (length > MAX_PDF_BYTES) return;
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > MAX_PDF_BYTES || bytes[0] !== 0x25) return; // not "%PDF"
+      await api.uploadPdf(itemId, bytes);
+    } catch {
+      // ignore
+    }
+  }
+
+  private async closeTabs(tabs: chrome.tabs.Tab[], sessionId: number | null, serverUrl: string, openSessionPage: boolean): Promise<number> {
+    const chromeApi = this.deps.chrome;
+    const ids = tabs.map((t) => t.id!);
+    const byWindow = new Map<number, number[]>();
+    for (const tab of tabs) byWindow.set(tab.windowId, [...(byWindow.get(tab.windowId) ?? []), tab.id!]);
+    const sessionUrl = sessionId !== null ? `${serverUrl}/sessions/${sessionId}` : null;
+
+    for (const [windowId, closing] of byWindow) {
+      const all = await chromeApi.tabs.query({ windowId });
+      const emptiesWindow = all.every((tab) => closing.includes(tab.id!));
+      // never let Chrome close the whole window; show the result instead
+      if (emptiesWindow || (openSessionPage && sessionUrl)) {
+        await chromeApi.tabs.create({ windowId, url: sessionUrl ?? 'chrome://newtab/', active: true });
+      }
+    }
+    try {
+      await chromeApi.tabs.remove(ids);
+      return ids.length;
+    } catch {
+      // some tabs may have been closed by the user meanwhile; close the rest one by one
+      let closed = 0;
+      for (const id of ids) {
+        try {
+          await chromeApi.tabs.remove(id);
+          closed++;
+        } catch {
+          // already gone
+        }
+      }
+      return closed;
+    }
+  }
+}
