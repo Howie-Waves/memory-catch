@@ -1,0 +1,17 @@
+{
+  "name": "@memory-catch/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@memory-catch/client": "workspace:*",
+    "@memory-catch/contract": "workspace:*",
+    "@mozilla/readability": "^0.6.0"
+  },
+  "devDependencies": { "@types/chrome": "^0.3.9" }
+}

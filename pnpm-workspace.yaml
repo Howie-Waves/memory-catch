@@ -1,0 +1,16 @@
+packages:
+  - packages/*
+  - apps/*
+  - e2e
+
+# pnpm 11: dependency build scripts must be explicitly allowed
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
+  onnxruntime-node: true
+  sharp: true
+  protobufjs: true
+minimumReleaseAgeExclude:
+  - '@anthropic-ai/sdk@1.15.0'
+  - openai@7.66.0
+strictDepBuilds: false

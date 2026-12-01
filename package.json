@@ -1,0 +1,32 @@
+{
+  "name": "memory-catch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "放心关掉标签页，想要时说一句话就能找回来 —— 对话式浏览器标签页收纳与检索 Agent",
+  "packageManager": "pnpm@11.17.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "pnpm --filter @memory-catch/web build && pnpm --filter @memory-catch/extension build && pnpm --filter @memory-catch/server build",
+    "start": "node apps/server/dist/server.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "pnpm build && pnpm --filter @memory-catch/e2e test",
+    "typecheck": "pnpm -r --parallel run typecheck",
+    "lint": "eslint .",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^22.19.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}
