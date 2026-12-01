@@ -261,7 +261,8 @@ const searchHistory = define({
   name: 'search_history',
   description:
     "Search the user's browser history (page titles and links only, last 180 days): pages they visited but never saved, " +
-    'or visited before Memory-Catch was installed. Use it when the library has nothing. Returns history ids for propose_open.',
+    'or visited before Memory-Catch was installed. Use it when the library has nothing. Returns history ids for propose_open. ' +
+    'One or two searches with the key words of the title (a name, a topic) are usually enough: stop as soon as you find matching pages.',
   schema: z.object({
     query: z.string().max(300).describe('Words from the page title or site; empty for the latest visits in the time range'),
     from: DateTime.optional().describe('Visited at or after this time'),

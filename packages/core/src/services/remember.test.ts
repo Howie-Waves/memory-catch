@@ -100,7 +100,7 @@ describe('the assistant and pages that were never saved', () => {
   it('finds a closed tab in the browser history and offers to open it', async () => {
     const llm = new ScriptedLlm((req, i) => {
       if (i === 0) return { toolCalls: [{ name: 'search_memories', input: { query: '成都 歌词' } }] };
-      if (i === 1) return { toolCalls: [{ name: 'search_history', input: { query: '成都 歌词' } }] };
+      if (i === 1) return { text: '收藏里没有，我去浏览历史里找找：', toolCalls: [{ name: 'search_history', input: { query: '成都 歌词' } }] };
       if (i === 2) {
         const last = req.messages.at(-1) as { results: { content: string }[] };
         const [hit] = (JSON.parse(last.results[0]!.content) as { results: { historyId: number }[] }).results;
@@ -113,7 +113,9 @@ describe('the assistant and pages that were never saved', () => {
     const { done } = await chatOnce(core, { message: '我之前好像找了一首叫《成都》的歌的歌词，是吗？你把那个标签也给我打开。', context: { surface: 'app', extension: 'connected' } });
     const firstSearch = JSON.parse((llm.requests[1]!.messages.at(-1) as { results: { content: string }[] }).results[0]!.content);
     expect(firstSearch).toMatchObject({ results: [], libraryTotal: 0 });
-    expect(done.message.toolTrace.map((t) => t.label)).toEqual(['搜索：成都 歌词', '搜索浏览历史：成都 歌词', '准备打开 1 个页面']);
+    // the narration before the history lookup goes into the steps, not the answer
+    expect(done.message.toolTrace.map((t) => t.label)).toEqual(['搜索：成都 歌词', '收藏里没有，我去浏览历史里找找：', '搜索浏览历史：成都 歌词', '准备打开 1 个页面']);
+    expect(done.message.text).toBe('找到了，是你一小时前看过的赵雷《成都》歌词页：');
     expect(done.message.actions[0]).toMatchObject({ type: 'open_items', itemIds: [], pages: [{ url: LYRICS, title: '成都 - 赵雷 - 歌词' }] });
     await core.close();
   });

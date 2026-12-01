@@ -33,7 +33,7 @@ export interface AgentTurnResult {
 
 const MAX_TOOL_RESULT_CHARS = 16_000;
 /** Tools that only look things up: text written right before them narrates the search, not the answer. */
-const LOOKUP_TOOLS = new Set(['search_memories', 'list_memories', 'get_memory', 'list_sessions', 'get_library_overview']);
+const LOOKUP_TOOLS = new Set(['search_memories', 'search_history', 'list_memories', 'get_memory', 'list_sessions', 'get_library_overview']);
 const STEP_LIMIT_NOTE = '（工具调用次数已达上限，请根据已有信息直接回答用户。）';
 
 /**
