@@ -8,7 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "smoke": "node ../../scripts/run.mjs tsx scripts/smoke.ts"
+    "smoke": "node ../../scripts/run.mjs tsx scripts/smoke.ts",
+    "check-model": "node ../../scripts/run.mjs tsx scripts/check-model.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",

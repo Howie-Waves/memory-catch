@@ -24,7 +24,8 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "service:install": "node scripts/service.mjs install",
     "service:uninstall": "node scripts/service.mjs uninstall",
-    "service:status": "node scripts/service.mjs status"
+    "service:status": "node scripts/service.mjs status",
+    "check-model": "pnpm --silent --filter @memory-catch/core check-model"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
