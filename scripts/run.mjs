@@ -19,6 +19,16 @@ if (!args.length) {
 
 const env = { ...process.env };
 const hasProxy = ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy'].some((k) => process.env[k]);
+// Model providers in mainland China are reached directly: proxy nodes (especially in global mode)
+// often refuse them, and they need no proxy anyway. MEMORY_CATCH_PROXY_ALL=1 turns this off.
+// A leading dot matters: Node matches subdomains only for '.domain' entries.
+const DIRECT_HOSTS = ['.bigmodel.cn', '.stepfun.com', '.deepseek.com', '.moonshot.cn', '.aliyuncs.com', '.siliconflow.cn', '.volces.com', '.minimaxi.com', '.baidubce.com', '.hunyuan.cloud.tencent.com'];
+if (hasProxy && env.MEMORY_CATCH_PROXY_ALL !== '1') {
+  for (const key of ['NO_PROXY', 'no_proxy']) {
+    const current = (env[key] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    env[key] = [...new Set([...current, ...DIRECT_HOSTS])].join(',');
+  }
+}
 if (hasProxy && env.NODE_USE_ENV_PROXY === undefined) {
   env.NODE_USE_ENV_PROXY = '1';
   // Node flags its env-proxy support as experimental; that is expected here

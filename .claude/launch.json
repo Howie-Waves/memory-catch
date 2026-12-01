@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "memory-catch",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["start"],
+      "port": 7749
+    },
+    {
       "name": "memory-catch-demo",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["start:demo"],
