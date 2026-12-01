@@ -1,0 +1,119 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createTestContext } from '../test/harness';
+import { captureRequest, htmlTab, SAMPLE_PAGES } from '../test/fixtures';
+import { CaptureService } from '../services/capture.service';
+import { ItemsService } from '../services/items.service';
+import { EmbeddingService } from '../embed/service';
+import { FakeEmbedder } from '../embed/fake';
+import type { Embedder } from '../embed/types';
+import { SearchService } from './search.service';
+import { buildFtsQuery } from './fts-query';
+import { makeSnippet } from './snippet';
+
+let t: ReturnType<typeof createTestContext>;
+let embeddings: EmbeddingService;
+let search: SearchService;
+let items: ItemsService;
+let ids: Record<keyof typeof SAMPLE_PAGES, number>;
+
+async function setup(embedder: Embedder | null = new FakeEmbedder()) {
+  t = createTestContext();
+  embeddings = new EmbeddingService(t.ctx, () => embedder);
+  search = new SearchService(t.ctx, embeddings);
+  items = new ItemsService(t.ctx, embeddings);
+  const capture = new CaptureService(t.ctx);
+  const keys = Object.keys(SAMPLE_PAGES) as (keyof typeof SAMPLE_PAGES)[];
+  const res = capture.capture(captureRequest(keys.map((k) => htmlTab(SAMPLE_PAGES[k].url, SAMPLE_PAGES[k].title, SAMPLE_PAGES[k].text))));
+  ids = Object.fromEntries(keys.map((k, i) => [k, res.results[i]!.itemId!])) as typeof ids;
+  for (const id of Object.values(ids)) await embeddings.indexItem(id);
+}
+
+const top = async (q: string, extra = {}) => (await search.search({ q, ...extra })).hits.map((h) => h.item.id);
+
+describe('SearchService', () => {
+  beforeEach(async () => setup());
+
+  it('finds Chinese content with a Chinese query', async () => {
+    expect((await top('异步运行时'))[0]).toBe(ids.rustAsync);
+    expect((await top('显存 量化'))[0]).toBe(ids.kvcache);
+  });
+
+  it('finds English content through chunk text and reports how it matched', async () => {
+    const res = await search.search({ q: 'hierarchical sparse strategy' });
+    expect(res.hits[0]!.item.id).toBe(ids.sparse);
+    expect(res.hits[0]!.matchedBy).toContain('keyword');
+    expect(res.semantic).toBe(true);
+  });
+
+  it('matches stems and typing prefixes', async () => {
+    expect((await top('signatures'))[0]).toBe(ids.webhook);
+    expect((await top('webho'))[0]).toBe(ids.webhook);
+  });
+
+  it('applies kind, tag, domain and time filters', async () => {
+    expect(await top('sparse OR 异步 OR webhook', { kind: ['paper'] })).toEqual([ids.sparse]);
+    t.repos.items.setUserTags(ids.webhook, ['payments']);
+    t.repos.items.syncFts(ids.webhook);
+    expect(await top('signature', { tag: ['payments'] })).toEqual([ids.webhook]);
+    expect(await top('signature', { domain: 'stripe.com' })).toEqual([ids.webhook]);
+    expect(await top('signature', { from: '2030-01-01' })).toEqual([]);
+  });
+
+  it('excludes archived items unless asked for them', async () => {
+    items.patch(ids.webhook, { status: 'archived' });
+    expect(await top('webhook signature')).not.toContain(ids.webhook);
+    expect(await top('webhook signature', { status: 'all' })).toContain(ids.webhook);
+  });
+
+  it('returns a snippet with highlights from the original text', async () => {
+    const [hit] = (await search.search({ q: 'Tokio' })).hits;
+    expect(hit!.item.id).toBe(ids.rustAsync);
+    const [start, end] = hit!.highlights[0]!;
+    expect(hit!.snippet!.slice(start, end)).toBe('Tokio');
+  });
+
+  it('never throws on FTS syntax characters', async () => {
+    await expect(search.search({ q: '"(*) OR AND NEAR ^' })).resolves.toBeDefined();
+  });
+
+  it('finds items by tag edits and forgets deleted items', async () => {
+    items.patch(ids.kvcache, { tags: ['推理优化'] });
+    expect((await top('推理优化'))[0]).toBe(ids.kvcache);
+    items.delete(ids.kvcache);
+    expect(await top('推理优化 显存')).not.toContain(ids.kvcache);
+  });
+});
+
+describe('semantic matching', () => {
+  it('surfaces an item that only matches by meaning', async () => {
+    // "payment" and "authenticity" appear in no document; the embedder maps them onto words the Stripe page uses
+    await setup(new FakeEmbedder(256, { payment: 'stripe', authenticity: 'signature' }));
+    const res = await search.search({ q: 'payment authenticity' });
+    const hit = res.hits.find((h) => h.item.id === ids.webhook);
+    expect(hit).toBeDefined();
+    expect(hit!.matchedBy).toEqual(['semantic']);
+  });
+
+  it('degrades to keyword search without an embedder', async () => {
+    await setup(null);
+    const res = await search.search({ q: 'Tokio' });
+    expect(res.semantic).toBe(false);
+    expect(res.hits[0]!.item.id).toBe(ids.rustAsync);
+  });
+});
+
+describe('helpers', () => {
+  it('quotes terms and prefixes the last latin one', () => {
+    expect(buildFtsQuery(['稀疏', 'atten'], { prefixLast: true })).toBe('"稀疏" OR "atten"*');
+    expect(buildFtsQuery(['say "hi"'])).toBe('"say ""hi"""');
+    expect(buildFtsQuery([])).toBeNull();
+  });
+
+  it('builds snippets around the first match', () => {
+    const text = 'x'.repeat(300) + ' Tokio runtime ' + 'y'.repeat(300);
+    const { snippet, highlights } = makeSnippet(text, ['tokio']);
+    expect(snippet.startsWith('…')).toBe(true);
+    expect(snippet.endsWith('…')).toBe(true);
+    expect(snippet.slice(highlights[0]![0], highlights[0]![1])).toBe('Tokio');
+  });
+});

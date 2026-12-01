@@ -23,13 +23,16 @@ const item = () => repos.items.insert(itemRow());
 
 describe('JobRunner', () => {
   it('runs a job and marks it done', async () => {
-    const run = vi.fn(async () => {});
+    const payloads: unknown[] = [];
+    const run = vi.fn(async (ctx: { payload: unknown }) => {
+      payloads.push(ctx.payload);
+    });
     const r = runner([{ type: 'enrich', lane: 'llm', run }]);
     const id = item();
     r.schedule('enrich', { itemId: id, payload: { force: true } });
     await r.drain();
     expect(run).toHaveBeenCalledOnce();
-    expect(run.mock.calls[0]![0].payload).toEqual({ force: true });
+    expect(payloads).toEqual([{ force: true }]);
     expect(repos.jobs.status()).toEqual({ queued: 0, running: 0, failed: 0 });
   });
 
