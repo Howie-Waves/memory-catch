@@ -10,7 +10,7 @@ import type { SessionsService } from '../services/sessions.service';
 import type { SettingsService } from '../services/settings.service';
 import { errorMessage } from '../util/errors';
 import { parseEnrichment, type Enrichment } from './parse';
-import { enrichSystemPrompt, enrichUserPrompt, REPAIR_PROMPT, sessionNameSystemPrompt } from './prompt';
+import { enrichSystemPrompt, enrichUserPrompt, REPAIR_PROMPT, sessionNameSystemPrompt, type EnrichInput } from './prompt';
 
 interface PipelineDeps {
   ctx: CoreContext;
@@ -19,14 +19,28 @@ interface PipelineDeps {
   capture: CaptureService;
 }
 
+const SHORT_TEXT_CHARS = 3_000;
+
 function asJobError(error: unknown): Error {
   if (error instanceof LlmError && error.permanent) return new PermanentJobError(error.message);
   return error instanceof Error ? error : new Error(String(error));
 }
 
-async function enrichOnce(llm: LlmClient, system: string, user: string): Promise<Enrichment> {
-  const messages: LlmMessage[] = [{ role: 'user', content: user }];
-  const first = await llm.complete({ system, messages, maxTokens: 1500 });
+/** Small local models have short context windows; their "too long" errors deserve a shorter retry. */
+function contextTooLong(error: unknown): boolean {
+  return error instanceof LlmError && error.code !== 'auth' && /context|token|too long|too large|length|maximum|exceed|上下文|超出|过长/i.test(error.detail ?? error.message);
+}
+
+async function enrichOnce(llm: LlmClient, system: string, input: EnrichInput): Promise<Enrichment> {
+  let messages: LlmMessage[] = [{ role: 'user', content: enrichUserPrompt(input) }];
+  let first;
+  try {
+    first = await llm.complete({ system, messages, maxTokens: 1500 });
+  } catch (error) {
+    if (!contextTooLong(error)) throw error;
+    messages = [{ role: 'user', content: enrichUserPrompt(input, SHORT_TEXT_CHARS) }];
+    first = await llm.complete({ system, messages, maxTokens: 1500 });
+  }
   try {
     return parseEnrichment(first.text);
   } catch {
@@ -80,7 +94,7 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
         result = await enrichOnce(
           client,
           enrichSystemPrompt(settings.outputLanguage()),
-          enrichUserPrompt({
+          {
             title: row.title,
             url: row.url,
             domain: row.domain,
@@ -88,7 +102,7 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
             note: row.note,
             text: row.text,
             existingTags: repos.items.topTags(40),
-          }),
+          },
         );
       } catch (error) {
         const jobError = asJobError(error);

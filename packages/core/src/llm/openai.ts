@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
 import type { AdapterOptions } from './anthropic';
 import { LlmError, codeForStatus, shortDetail } from './errors';
+import { ThinkFilter } from './think-filter';
 import {
   collect,
   providerKeyOf,
@@ -122,6 +123,7 @@ export class OpenAiLlm implements LlmClient {
         { signal: request.signal },
       );
 
+      const thinkFilter = new ThinkFilter();
       let text = '';
       let reasoning = '';
       let finish: string | null = null;
@@ -134,8 +136,11 @@ export class OpenAiLlm implements LlmClient {
         if (!choice) continue;
         const delta = choice.delta;
         if (delta?.content) {
-          text += delta.content;
-          yield { type: 'text', delta: delta.content };
+          const visible = thinkFilter.push(delta.content);
+          if (visible) {
+            text += visible;
+            yield { type: 'text', delta: visible };
+          }
         }
         const reasoningDelta = (delta as unknown as { reasoning_content?: unknown } | undefined)?.reasoning_content;
         if (typeof reasoningDelta === 'string') reasoning += reasoningDelta;
@@ -147,6 +152,12 @@ export class OpenAiLlm implements LlmClient {
           if (toolDelta.function?.arguments) slot.args += toolDelta.function.arguments;
         }
         if (choice.finish_reason) finish = choice.finish_reason;
+      }
+
+      const tail = thinkFilter.flush();
+      if (tail) {
+        text += tail;
+        yield { type: 'text', delta: tail };
       }
 
       const toolCalls: LlmToolCall[] = calls

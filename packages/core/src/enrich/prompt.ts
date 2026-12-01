@@ -40,12 +40,12 @@ export interface EnrichInput {
   existingTags: string[];
 }
 
-export function enrichUserPrompt(input: EnrichInput): string {
+export function enrichUserPrompt(input: EnrichInput, maxTextChars = ENRICH_TEXT_CHARS): string {
   const meta: Record<string, unknown> = {};
   for (const key of ['description', 'siteName', 'byline', 'publishedAt', 'authors', 'journal', 'doi', 'keywords'] as const) {
     if (input.meta[key] !== undefined) meta[key] = input.meta[key];
   }
-  const text = input.text?.trim() ? input.text.slice(0, ENRICH_TEXT_CHARS) : '（没有正文，只能根据标题、网址和元数据判断）';
+  const text = input.text?.trim() ? input.text.slice(0, maxTextChars) : '（没有正文，只能根据标题、网址和元数据判断）';
   return [
     '<page>',
     `标题：${input.title}`,
@@ -53,7 +53,7 @@ export function enrichUserPrompt(input: EnrichInput): string {
     `站点：${input.domain}`,
     Object.keys(meta).length ? `元数据：${JSON.stringify(meta)}` : '',
     input.note ? `用户备注：${input.note}` : '',
-    `正文（前 ${ENRICH_TEXT_CHARS} 字）：`,
+    `正文（前 ${maxTextChars} 字）：`,
     text,
     '</page>',
     input.existingTags.length ? `已有标签（尽量复用）：${input.existingTags.join('、')}` : '',

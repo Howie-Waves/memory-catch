@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { LlmError, codeForStatus, shortDetail } from './errors';
+import { stripThinking, ThinkFilter } from './think-filter';
 import {
   collect,
   providerKeyOf,
@@ -135,16 +136,23 @@ export class AnthropicLlm implements LlmClient {
         },
         { signal: request.signal },
       );
+      // some Anthropic-compatible gateways inline <think> reasoning into text blocks
+      const thinkFilter = new ThinkFilter();
       for await (const event of stream) {
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          yield { type: 'text', delta: event.delta.text };
+          const visible = thinkFilter.push(event.delta.text);
+          if (visible) yield { type: 'text', delta: visible };
         }
       }
+      const tail = thinkFilter.flush();
+      if (tail) yield { type: 'text', delta: tail };
       const final = await stream.finalMessage();
-      const text = final.content
-        .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-        .map((b) => b.text)
-        .join('');
+      const text = stripThinking(
+        final.content
+          .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+          .map((b) => b.text)
+          .join(''),
+      );
       const toolCalls = final.content
         .filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
         .map((b) => ({ id: b.id, name: b.name, input: b.input }));

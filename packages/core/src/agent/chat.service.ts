@@ -24,7 +24,9 @@ import { AppError, errorMessage, notFound } from '../util/errors';
 import { newId } from '../util/ids';
 import { sha1, truncate } from '../util/text';
 import { runAgentTurn } from './loop';
-import { buildContextBlock, CHAT_SYSTEM_PROMPT } from './prompt';
+import { buildContextBlock, CHAT_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT_NO_TOOLS } from './prompt';
+import type { LlmClient } from '../llm/types';
+import { kindLabel } from './labels';
 import { AGENT_TOOLS } from './tools';
 
 /** What is persisted in messages.ui (citations by id; hydrated on read). */
@@ -41,6 +43,15 @@ interface StoredUi {
 }
 
 const MAX_HISTORY_CHARS = 240_000;
+
+/** Providers/models that rejected tool calling in this process; they get retrieval-augmented answers. */
+const NO_TOOLS = new Set<string>();
+
+function toolsUnsupported(error: unknown): boolean {
+  if (!(error instanceof LlmError)) return false;
+  if (error.code !== 'bad_request' && error.code !== 'not_found' && error.code !== 'unknown') return false;
+  return /tool|function/i.test(error.detail ?? error.message);
+}
 const CITATION = /\[#(\d+)\]/g;
 
 export function citedIds(text: string): number[] {
@@ -176,9 +187,30 @@ export class ChatService {
     emit({ type: 'start', conversationId: conversation.id, userMessageId: userUi.id, assistantMessageId: assistant.id });
 
     let added: LlmMessage[] | null = null;
+    let emittedSomething = false;
+    const track = (event: Parameters<typeof emit>[0]) => {
+      emittedSomething = true;
+      emit(event);
+    };
+    const withoutTools = async (client: LlmClient) => {
+      const augmented = await this.augmentedPrompt(userContent, request.message);
+      repos.conversations.updateMessage(userUi.id, { llm: JSON.stringify({ role: 'user', content: augmented } satisfies LlmMessage) });
+      let text = '';
+      let final: LlmMessage | undefined;
+      for await (const event of client.stream({ system: CHAT_SYSTEM_PROMPT_NO_TOOLS, messages: [...history, { role: 'user', content: augmented }], maxTokens: 2048, signal })) {
+        if (event.type === 'text') {
+          text += event.delta;
+          emit({ type: 'text_delta', delta: event.delta });
+        } else final = event.message;
+      }
+      assistant.text = text.trim();
+      added = [final ?? { role: 'assistant', content: text }];
+    };
     try {
       if (!llm) {
         assistant.text = await this.fallback(request.message, emit);
+      } else if (NO_TOOLS.has(llm.providerKey)) {
+        await withoutTools(llm);
       } else {
         const result = await runAgentTurn({
           llm,
@@ -197,11 +229,20 @@ export class ChatService {
               emit({ type: 'action', action });
             },
           },
-          onEvent: (event) => emit(event),
+          onEvent: track,
+        }).catch(async (error: unknown) => {
+          // the provider or model has no tool calling: search ourselves and let the model answer from the results
+          if (!toolsUnsupported(error) || emittedSomething || signal?.aborted) throw error;
+          NO_TOOLS.add(llm.providerKey);
+          this.deps.ctx.logger.warn(`模型 ${llm.model} 不支持工具调用，改用"先检索再回答"模式`);
+          await withoutTools(llm);
+          return null;
         });
-        assistant.text = result.text;
-        assistant.toolTrace = result.toolTrace;
-        added = result.added;
+        if (result) {
+          assistant.text = result.text;
+          assistant.toolTrace = result.toolTrace;
+          added = result.added;
+        }
       }
       const cited = this.deps.items.summaries(citedIds(assistant.text));
       assistant.citationIds = cited.map((item) => item.id);
@@ -230,6 +271,22 @@ export class ChatService {
     });
     repos.conversations.touch(conversation.id, clock.now(), tabsHash ?? conversation.tabs_hash);
     emit({ type: 'done', message: this.hydrate(assistant) });
+  }
+
+  /** The user's turn plus the top search results, for models that cannot call the search tool themselves. */
+  private async augmentedPrompt(userContent: string, question: string): Promise<string> {
+    const res = await this.deps.search.search({ q: question, limit: 8 });
+    const results = res.hits.map((hit) =>
+      [
+        `[#${hit.item.id}] ${hit.item.title}`,
+        `网站：${hit.item.domain}　类型：${kindLabel(hit.item.kind)}　收纳于：${hit.item.lastCapturedAt.slice(0, 10)}`,
+        hit.item.summary ? `摘要：${hit.item.summary}` : '',
+        hit.snippet ? `相关片段：${hit.snippet}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+    return `${userContent}\n\n<search_results>\n${results.join('\n\n') || '（没有找到相关收藏）'}\n</search_results>`;
   }
 
   private async fallback(message: string, emit: (event: ChatEvent) => void): Promise<string> {

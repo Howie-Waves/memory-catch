@@ -170,6 +170,29 @@ describe('ChatService', () => {
     await core.close();
   });
 
+  it('answers from search results when the model cannot call tools, and remembers that', async () => {
+    const llm = new ScriptedLlm((req) => {
+      if (req.tools?.length) return { error: new LlmError('bad_request', 'tools is not supported for this model') };
+      const user = (req.messages.at(-1) as { content: string }).content;
+      const id = /\[#(\d+)\] Check the webhook signatures/.exec(user)?.[1];
+      return { text: id ? `在你的收藏里：Stripe 的签名文档 [#${id}]` : '没找到' };
+    }, 'no-tools-model');
+    const { core, ids } = await seeded(llm);
+    const first = await chatOnce(core, { message: 'webhook signature 文档' });
+    expect(first.done.message.status).toBe('complete');
+    expect(first.done.message.citations.map((c) => c.id)).toEqual([ids.webhook]);
+    expect(first.types).not.toContain('error');
+
+    const before = llm.requests.length;
+    const second = await chatOnce(core, { conversationId: first.conversationId, message: '还是那篇 webhook signature' });
+    expect(second.done.message.status).toBe('complete');
+    // no second failing attempt with tools
+    expect(llm.requests.slice(before).every((r) => !r.tools?.length)).toBe(true);
+    // the augmented prompt (with results) is what the history replays
+    expect((llm.requests.at(-1)!.messages[0] as { content: string }).content).toContain('<search_results>');
+    await core.close();
+  });
+
   it('works end-to-end with the rule-based demo model', async () => {
     const { core, ids } = await seeded(undefined, { fakeLlm: true });
     await core.runner.drain();

@@ -103,6 +103,22 @@ describe('enrichment', () => {
     await core.close();
   });
 
+  it('retries with less text when the model context is too small', async () => {
+    const longText = `${SAMPLE_PAGES.sparse.text} `.repeat(40);
+    const llm = new ScriptedLlm((req) => {
+      const content = (req.messages[0] as { content: string }).content;
+      return content.length > 5_000
+        ? { error: new LlmError('bad_request', "This model's maximum context length is 4096 tokens") }
+        : { text: enrichJson() };
+    });
+    const { core } = createTestCore({ llm });
+    const res = core.capture.capture(captureRequest([htmlTab(SAMPLE_PAGES.sparse.url, SAMPLE_PAGES.sparse.title, longText)]));
+    await core.runner.drain();
+    expect(core.items.get(res.results[0]!.itemId!).processing.enrich).toBe('done');
+    expect((llm.requests[1]!.messages[0] as { content: string }).content).toContain('正文（前 3000 字）');
+    await core.close();
+  });
+
   it('skips understanding without a model and catches up once one is configured', async () => {
     const server = await startMockServer(() => ({ sse: openAiStream({ text: enrichJson(), finish: 'stop' }) }));
     closers.push(server.close);
