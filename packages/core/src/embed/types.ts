@@ -6,6 +6,11 @@ export interface Embedder {
   /** Identity of the vector space (provider + model). Vectors of different ids are never compared. */
   readonly id: string;
   readonly mode: 'local' | 'openai' | 'fake';
+  /**
+   * Cosine similarity below which a chunk is not considered related at all.
+   * Embedding models differ a lot in their similarity range, so this is per model.
+   */
+  readonly minSimilarity: number;
   /** Returns L2-normalised vectors, one per input. */
   embed(texts: string[], kind: EmbedKind): Promise<Float32Array[]>;
   status(): EmbedderStatus;

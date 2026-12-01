@@ -11,13 +11,14 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "pnpm --filter @memory-catch/web build && pnpm --filter @memory-catch/extension build && pnpm --filter @memory-catch/server build",
-    "start": "node apps/server/dist/server.mjs",
+    "start": "NODE_USE_ENV_PROXY=1 NODE_ENV=production node apps/server/dist/server.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm build && pnpm --filter @memory-catch/e2e test",
     "typecheck": "pnpm -r --parallel run typecheck",
     "lint": "eslint .",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "start:demo": "NODE_USE_ENV_PROXY=1 NODE_ENV=production MEMORY_CATCH_FAKE_LLM=1 MEMORY_CATCH_EMBEDDER=fake MEMORY_CATCH_HOME=./.demo-data node apps/server/dist/server.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

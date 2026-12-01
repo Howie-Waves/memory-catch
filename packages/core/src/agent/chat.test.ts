@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import type { OpenTab } from '@memory-catch/contract';
+import { chatOnce, createTestCore } from '../test/core-harness';
+import { captureRequest, htmlTab, SAMPLE_PAGES } from '../test/fixtures';
+import { ScriptedLlm } from '../llm/fake';
+import { LlmError } from '../llm/errors';
+import type { LlmMessage, LlmRequest } from '../llm/types';
+import { rebuildHistory } from './chat.service';
+import { buildContextBlock, describeNow } from './prompt';
+import type { MessageRow } from '../repo/rows';
+
+function lastToolResults(req: LlmRequest) {
+  const last = req.messages.at(-1);
+  if (last?.role !== 'tool_results') return [];
+  return last.results.map((r) => ({ ...r, parsed: JSON.parse(r.content) as Record<string, any> }));
+}
+
+async function seeded(llm: ScriptedLlm | undefined, extra = {}) {
+  const t = createTestCore({ llm, ...extra });
+  const keys = Object.keys(SAMPLE_PAGES) as (keyof typeof SAMPLE_PAGES)[];
+  const res = t.core.capture.capture(captureRequest(keys.map((k) => htmlTab(SAMPLE_PAGES[k].url, SAMPLE_PAGES[k].title, SAMPLE_PAGES[k].text))));
+  for (const r of res.results) await t.core.embeddings.indexItem(r.itemId!);
+  const ids = Object.fromEntries(keys.map((k, i) => [k, res.results[i]!.itemId!])) as Record<keyof typeof SAMPLE_PAGES, number>;
+  return { ...t, ids };
+}
+
+const tabs: OpenTab[] = [
+  { tabId: 11, windowId: 1, title: 'Tokio tutorial', url: 'https://tokio.rs/tokio/tutorial', active: false, pinned: false, lastAccessed: Date.UTC(2026, 10, 27) },
+  { tabId: 12, windowId: 1, title: 'Gmail', url: 'https://mail.google.com', active: true, pinned: true },
+];
+
+describe('ChatService', () => {
+  it('searches, answers with validated citations and streams events in order', async () => {
+    const llm = new ScriptedLlm((req, i) => {
+      if (i === 0) return { text: '我来搜一下。', toolCalls: [{ name: 'search_memories', input: { query: 'KV cache 量化' } }] };
+      const [result] = lastToolResults(req);
+      const id = result!.parsed.results[0].id;
+      return { text: `应该是这篇：KV Cache 量化 [#${id}]，另外 [#9999] 不存在。` };
+    });
+    const { core, ids } = await seeded(llm);
+    const { types, done, events } = await chatOnce(core, { message: '上周看的那篇讲 KV cache 量化的文章是哪个？' });
+
+    expect(types[0]).toBe('start');
+    expect(types.indexOf('tool_start')).toBeLessThan(types.indexOf('tool_end'));
+    expect(types.slice(-2)).toEqual(['citations', 'done']);
+    const citations = events.find((e) => e.type === 'citations');
+    expect(citations?.type === 'citations' && citations.items.map((i) => i.id)).toEqual([ids.kvcache]);
+    expect(done.message).toMatchObject({ status: 'complete', toolTrace: [{ name: 'search_memories', label: '搜索：KV cache 量化', ok: true }] });
+    expect(done.message.text).toContain(`[#${ids.kvcache}]`);
+    expect(done.message.text.startsWith('我来搜一下。\n\n应该是这篇')).toBe(true);
+    expect(done.message.citations.map((c) => c.id)).toEqual([ids.kvcache]);
+    await core.close();
+  });
+
+  it('puts time and open tabs in the turn context and abbreviates unchanged tab lists', async () => {
+    const llm = new ScriptedLlm(() => ({ text: '好的' }));
+    const { core } = await seeded(llm);
+    const first = await chatOnce(core, { message: '你好', context: { surface: 'sidepanel', timezone: 'Asia/Shanghai', openTabs: tabs } });
+    await chatOnce(core, { conversationId: first.conversationId, message: '再看看', context: { surface: 'sidepanel', timezone: 'Asia/Shanghai', openTabs: tabs } });
+    const firstUser = (llm.requests[0]!.messages.at(-1) as { content: string }).content;
+    expect(firstUser).toContain('<context>');
+    expect(firstUser).toContain('当前时间：2026-11-30 14:00（星期一，Asia/Shanghai，UTC+08:00）');
+    expect(firstUser).toContain('- [tab 11] Tokio tutorial — tokio.rs（闲置 3 天）');
+    expect(firstUser).toContain('- [tab 12] Gmail — mail.google.com（当前，固定）');
+    expect(firstUser.endsWith('你好')).toBe(true);
+    const secondUser = (llm.requests[1]!.messages.at(-1) as { content: string }).content;
+    expect(secondUser).toContain('与上一轮相同（共 2 个）');
+    expect(llm.requests[0]!.system).toBe(llm.requests[1]!.system); // stable system prompt
+    await core.close();
+  });
+
+  it('replays earlier turns append-only, including tool calls and results', async () => {
+    const llm = new ScriptedLlm((_req, i) =>
+      i === 0 ? { toolCalls: [{ name: 'search_memories', input: { query: 'tokio' } }] } : { text: `回答 ${i}` },
+    );
+    const { core } = await seeded(llm);
+    const first = await chatOnce(core, { message: '找 tokio' });
+    await chatOnce(core, { conversationId: first.conversationId, message: '还有吗' });
+    const roles = llm.requests[2]!.messages.map((m: LlmMessage) => m.role);
+    expect(roles).toEqual(['user', 'assistant', 'tool_results', 'assistant', 'user']);
+    // the first turn's messages are byte-identical in the later request (prefix-stable)
+    expect(JSON.stringify(llm.requests[2]!.messages.slice(0, 3))).toBe(JSON.stringify(llm.requests[1]!.messages));
+    expect(core.chat.get(first.conversationId).messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    await core.close();
+  });
+
+  it('proposes reopening items and reports the user decision in the next turn', async () => {
+    const llm = new ScriptedLlm((req, i) => {
+      if (i === 0) return { toolCalls: [{ name: 'search_memories', input: { query: 'webhook signature' } }] };
+      if (i === 1) return { toolCalls: [{ name: 'propose_open', input: { ids: [lastToolResults(req)[0]!.parsed.results[0].id] } }] };
+      return { text: '已为你准备好打开按钮。' };
+    });
+    const { core, ids } = await seeded(llm);
+    const first = await chatOnce(core, { message: '帮我重新打开 webhook 签名的文档' });
+    const action = first.done.message.actions[0]!;
+    expect(action).toMatchObject({ type: 'open_items', itemIds: [ids.webhook], state: 'proposed' });
+    expect(first.types).toContain('action');
+
+    core.chat.applyActionResult(first.conversationId, action.id, { state: 'done', result: '已打开 1 个页面' });
+    expect(core.chat.get(first.conversationId).messages[1]!.actions[0]!.state).toBe('done');
+    await chatOnce(core, { conversationId: first.conversationId, message: '谢谢' });
+    const context = (llm.requests.at(-1)!.messages.at(-1) as { content: string }).content;
+    expect(context).toContain('用户已确认执行');
+    await core.close();
+  });
+
+  it('only proposes catching tabs that are actually open', async () => {
+    const llm = new ScriptedLlm((req, i) =>
+      i === 0 ? { toolCalls: [{ name: 'propose_catch', input: { tabIds: [11, 404], sessionName: 'Rust' } }] } : { text: '请确认。' },
+    );
+    const { core } = await seeded(llm);
+    const withTabs = await chatOnce(core, { message: '把 Rust 相关的标签都收起来', context: { surface: 'sidepanel', openTabs: tabs } });
+    expect(withTabs.done.message.actions[0]).toMatchObject({
+      type: 'catch_tabs',
+      tabs: [{ tabId: 11, title: 'Tokio tutorial', url: 'https://tokio.rs/tokio/tutorial' }],
+      sessionName: 'Rust',
+      closeAfter: true,
+    });
+
+    const llm2 = new ScriptedLlm((_req, i) => (i === 0 ? { toolCalls: [{ name: 'propose_catch', input: { tabIds: [11] } }] } : { text: '做不到' }));
+    const { core: core2 } = await seeded(llm2);
+    const withoutTabs = await chatOnce(core2, { message: '收起来' });
+    expect(withoutTabs.done.message.actions).toEqual([]);
+    expect(withoutTabs.done.message.toolTrace[0]).toMatchObject({ ok: false, summary: '无法读取标签页' });
+    expect(lastToolResults(llm2.requests[1]!)[0]).toMatchObject({ isError: true });
+    await core.close();
+    await core2.close();
+  });
+
+  it('feeds invalid tool input back to the model as an error', async () => {
+    const llm = new ScriptedLlm((_req, i) => (i === 0 ? { toolCalls: [{ name: 'search_memories', input: { limit: 'many' } }] } : { text: '抱歉，参数错了。' }));
+    const { core } = await seeded(llm);
+    const { done } = await chatOnce(core, { message: '搜一下' });
+    expect(done.message.status).toBe('complete');
+    const [result] = lastToolResults(llm.requests[1]!);
+    expect(result).toMatchObject({ isError: true });
+    expect(result!.parsed.error).toMatch(/invalid input/);
+    await core.close();
+  });
+
+  it('answers from plain search when no model is configured', async () => {
+    const { core, ids } = await seeded(undefined);
+    const { done, types } = await chatOnce(core, { message: 'Stripe webhook signature' });
+    expect(types).not.toContain('tool_start');
+    expect(done.message.text).toContain('还没有配置模型');
+    expect(done.message.citations.map((c) => c.id)).toContain(ids.webhook);
+    await core.close();
+  });
+
+  it('reports model errors as an error event and keeps the conversation usable', async () => {
+    const llm = new ScriptedLlm([{ error: new LlmError('auth', 'invalid key') }, { text: '好了' }]);
+    const { core } = await seeded(llm);
+    const first = await chatOnce(core, { message: 'hi' });
+    expect(first.types).toEqual(['start', 'error', 'done']);
+    expect(first.done.message).toMatchObject({ status: 'error', error: { code: 'llm_error' } });
+    expect(first.done.message.error?.message).toMatch(/API Key/);
+    const second = await chatOnce(core, { conversationId: first.conversationId, message: 'again' });
+    expect(second.done.message.status).toBe('complete');
+    await core.close();
+  });
+
+  it('stops quietly when the client disconnects', async () => {
+    const llm = new ScriptedLlm([{ text: 'slow', delayMs: 2_000 }]);
+    const { core } = await seeded(llm);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const { done, types } = await chatOnce(core, { message: 'hi' }, controller.signal);
+    expect(done.message.status).toBe('aborted');
+    expect(types).not.toContain('error');
+    await core.close();
+  });
+
+  it('works end-to-end with the rule-based demo model', async () => {
+    const { core, ids } = await seeded(undefined, { fakeLlm: true });
+    await core.runner.drain();
+    const { done } = await chatOnce(core, { message: '帮我找一下 webhook signature 的文档' });
+    expect(done.message.citations.map((c) => c.id)).toContain(ids.webhook);
+    const open = await chatOnce(core, { message: '重新打开 webhook signature 的文档' });
+    expect(open.done.message.actions[0]).toMatchObject({ type: 'open_items' });
+    await core.close();
+  });
+});
+
+describe('history and context helpers', () => {
+  const row = (role: 'user' | 'assistant', llm: unknown, providerKey: string | null): MessageRow => ({
+    id: `m${Math.random()}`,
+    conversation_id: 'c',
+    seq: 1,
+    role,
+    ui: JSON.stringify({ text: 'ui text' }),
+    llm: llm === null ? null : JSON.stringify(llm),
+    provider_key: providerKey,
+    created_at: 0,
+  });
+
+  it('drops provider-native payloads when the provider changed', () => {
+    const rows = [
+      row('user', { role: 'user', content: 'q' }, null),
+      row('assistant', [{ role: 'assistant', content: 'a', raw: [{ type: 'thinking' }], rawFormat: 'anthropic' }], 'anthropic|x|m'),
+    ];
+    expect(rebuildHistory(rows, 'anthropic|x|m')[1]).toMatchObject({ raw: [{ type: 'thinking' }] });
+    expect(rebuildHistory(rows, 'openai|y|m')[1]).toEqual({ role: 'assistant', content: 'a', toolCalls: undefined });
+  });
+
+  it('falls back to the visible text for turns that failed', () => {
+    const rows = [row('user', { role: 'user', content: 'q' }, null), row('assistant', null, null)];
+    expect(rebuildHistory(rows, undefined)).toEqual([
+      { role: 'user', content: 'q' },
+      { role: 'assistant', content: 'ui text' },
+    ]);
+  });
+
+  it('describes the current time in the user time zone and tolerates bad zones', () => {
+    const now = Date.UTC(2026, 10, 30, 6, 0);
+    expect(describeNow(now, 'Australia/Melbourne')).toBe('2026-11-30 17:00（星期一，Australia/Melbourne，UTC+11:00）');
+    expect(describeNow(now, 'Not/AZone')).toBe('2026-11-30 06:00（星期一，UTC，UTC+00:00）');
+    expect(buildContextBlock({ now, surface: 'app' })).toContain('打开的标签页：当前界面无法读取');
+  });
+});

@@ -38,6 +38,11 @@ describe('SearchService', () => {
     expect((await top('显存 量化'))[0]).toBe(ids.kvcache);
   });
 
+  it('does not pad results with unrelated items', async () => {
+    expect(await top('异步运行时')).toEqual([ids.rustAsync]);
+    expect(await top('webhook signature')).toEqual([ids.webhook]);
+  });
+
   it('finds English content through chunk text and reports how it matched', async () => {
     const res = await search.search({ q: 'hierarchical sparse strategy' });
     expect(res.hits[0]!.item.id).toBe(ids.sparse);

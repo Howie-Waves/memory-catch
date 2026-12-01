@@ -18,6 +18,7 @@ function fnv1a(text: string): number {
 export class FakeEmbedder implements Embedder {
   readonly mode = 'fake' as const;
   readonly id: string;
+  readonly minSimilarity = 0.12;
 
   constructor(
     private readonly dims = 256,

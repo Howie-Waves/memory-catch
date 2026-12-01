@@ -20,6 +20,8 @@ export interface LocalEmbedderOptions {
 export class LocalEmbedder implements Embedder {
   readonly mode = 'local' as const;
   readonly id: string;
+  /** e5-family models compress similarities into a high band (~0.7 unrelated, ~0.85+ related). */
+  readonly minSimilarity: number;
   private extractor: Promise<FeatureExtractor> | null = null;
   private state: EmbedderState = 'idle';
   private progress: number | null = null;
@@ -31,6 +33,7 @@ export class LocalEmbedder implements Embedder {
     private readonly opts: LocalEmbedderOptions,
   ) {
     this.id = `local:${model}`;
+    this.minSimilarity = /e5/i.test(model) ? 0.8 : 0.35;
   }
 
   status(): EmbedderStatus {

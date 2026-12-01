@@ -11,6 +11,7 @@ const BATCH = 10;
 export class OpenAiEmbedder implements Embedder {
   readonly mode = 'openai' as const;
   readonly id: string;
+  readonly minSimilarity = 0.3;
   private readonly client: OpenAI;
   private state: EmbedderState = 'idle';
   private message: string | null = null;
