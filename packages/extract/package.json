@@ -1,0 +1,11 @@
+{
+  "name": "@memory-catch/extract",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DOM-based article + metadata extraction shared by the browser extension and the server",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": { "@memory-catch/contract": "workspace:*", "@mozilla/readability": "^0.6.0" },
+  "devDependencies": { "linkedom": "^0.18.15" }
+}

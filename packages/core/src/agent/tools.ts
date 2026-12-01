@@ -1,0 +1,309 @@
+import { ItemKind, type AgentAction, type ItemMeta, type OpenTab } from '@memory-catch/contract';
+import { z } from 'zod';
+import type { Repos } from '../repo';
+import { parseJson } from '../repo/rows';
+import type { SearchService } from '../search/search.service';
+import type { ItemsService } from '../services/items.service';
+import type { SessionsService } from '../services/sessions.service';
+import { queryTerms } from '../text/segment';
+import { toIso } from '../util/clock';
+import { newId } from '../util/ids';
+import type { LlmToolSpec } from '../llm/types';
+
+export interface ToolRuntime {
+  repos: Repos;
+  search: SearchService;
+  items: ItemsService;
+  sessions: SessionsService;
+  /** Tabs open in the browser right now (only when the UI could read them through the extension). */
+  openTabs: OpenTab[] | undefined;
+  proposeAction(action: AgentAction): void;
+}
+
+export interface ToolOutput {
+  content: unknown;
+  summary: string;
+  isError?: boolean;
+}
+
+export interface AgentTool<I = any> {
+  name: string;
+  description: string;
+  schema: z.ZodType<I>;
+  label(input: I): string;
+  run(input: I, runtime: ToolRuntime): Promise<ToolOutput>;
+}
+
+const DateTime = z.string().max(64).describe('ISO 8601 date or date-time with offset, e.g. 2026-11-23T00:00:00+08:00');
+
+function compactItem(item: { id: number; title: string; url: string; domain: string; kind: string | null; lastCapturedAt: string; summary: string | null; tags: string[]; note: string | null }) {
+  return {
+    id: item.id,
+    title: item.title,
+    url: item.url,
+    domain: item.domain,
+    kind: item.kind,
+    capturedAt: item.lastCapturedAt,
+    summary: item.summary,
+    tags: item.tags,
+    ...(item.note ? { note: item.note } : {}),
+  };
+}
+
+function define<I>(tool: AgentTool<I>): AgentTool<I> {
+  return tool;
+}
+
+const searchMemories = define({
+  name: 'search_memories',
+  description:
+    'Search the user\'s saved pages (hybrid keyword + semantic search over titles, summaries, tags, notes and full text). ' +
+    'Call it several times with different phrasings (Chinese and English terms, synonyms) when the first try is weak. ' +
+    'Returns items with an id to cite as [#id].',
+  schema: z.object({
+    query: z.string().min(1).max(300).describe('Search terms or a short description of what the page is about'),
+    kinds: z.array(ItemKind).max(10).optional().describe('Only these kinds of pages'),
+    tags: z.array(z.string().max(40)).max(10).optional().describe('Only pages that have all of these tags'),
+    domain: z.string().max(200).optional().describe('Only pages from this site, e.g. arxiv.org'),
+    from: DateTime.optional().describe('Captured at or after this time'),
+    to: DateTime.optional().describe('Captured at or before this time'),
+    limit: z.number().int().min(1).max(20).optional(),
+    includeArchived: z.boolean().optional(),
+  }),
+  label: (input) => `搜索：${input.query}`,
+  async run(input, rt) {
+    const res = await rt.search.search({
+      q: input.query,
+      kind: input.kinds,
+      tag: input.tags,
+      domain: input.domain,
+      from: input.from,
+      to: input.to,
+      status: input.includeArchived ? 'all' : 'active',
+      limit: input.limit ?? 8,
+    });
+    return {
+      content: { results: res.hits.map((hit) => ({ ...compactItem(hit.item), snippet: hit.snippet })) },
+      summary: res.hits.length ? `找到 ${res.hits.length} 条` : '没有找到',
+    };
+  },
+});
+
+const listMemories = define({
+  name: 'list_memories',
+  description:
+    'Browse saved pages newest first, optionally filtered by capture time, kind, tag, domain or capture session. ' +
+    'Use for questions like "what did I save yesterday?" where there is no topic to search for.',
+  schema: z.object({
+    from: DateTime.optional(),
+    to: DateTime.optional(),
+    kinds: z.array(ItemKind).max(10).optional(),
+    tags: z.array(z.string().max(40)).max(10).optional(),
+    domain: z.string().max(200).optional(),
+    sessionId: z.number().int().optional().describe('Only pages from this capture session'),
+    limit: z.number().int().min(1).max(30).optional(),
+    includeArchived: z.boolean().optional(),
+  }),
+  label: () => '按时间浏览收藏',
+  async run(input, rt) {
+    const res = rt.items.list({
+      from: input.from,
+      to: input.to,
+      kind: input.kinds,
+      tag: input.tags,
+      domain: input.domain,
+      sessionId: input.sessionId,
+      status: input.includeArchived ? 'all' : 'active',
+      limit: input.limit ?? 15,
+    });
+    return { content: { items: res.items.map(compactItem), more: res.nextCursor !== null }, summary: `列出 ${res.items.length} 条` };
+  },
+});
+
+function relevantPassages(rt: ToolRuntime, itemId: number, focus: string): string[] {
+  const chunks = rt.repos.chunks.forItem(itemId);
+  const terms = queryTerms(focus);
+  if (!terms.length) return chunks.slice(0, 2).map((c) => c.text);
+  return chunks
+    .map((chunk) => {
+      const lower = chunk.text.toLowerCase();
+      return { chunk, score: terms.reduce((sum, term) => sum + (lower.split(term).length - 1), 0) };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .sort((a, b) => a.chunk.idx - b.chunk.idx)
+    .map((x) => x.chunk.text);
+}
+
+const getMemory = define({
+  name: 'get_memory',
+  description:
+    'Read one saved page in detail: summary, key points, metadata, note and an excerpt of its text. ' +
+    'Pass `focus` to get the passages most relevant to a specific question about the page content.',
+  schema: z.object({
+    id: z.number().int().describe('Item id from a previous result'),
+    focus: z.string().max(300).optional().describe('What you need to find inside the page'),
+  }),
+  label: (input) => `查看 [#${input.id}]`,
+  async run(input, rt) {
+    const row = rt.repos.items.getRow(input.id);
+    if (!row) return { content: { error: `item ${input.id} does not exist` }, summary: '条目不存在', isError: true };
+    const [item] = rt.items.summaries([input.id]);
+    const meta = parseJson<ItemMeta>(row.meta, {});
+    const passages = input.focus ? relevantPassages(rt, input.id, input.focus) : [];
+    return {
+      content: {
+        ...compactItem(item!),
+        captureCount: row.capture_count,
+        keyPoints: parseJson<string[]>(row.key_points, []),
+        meta: { authors: meta.authors, publishedAt: meta.publishedAt, siteName: meta.siteName, doi: meta.doi, description: meta.description },
+        ...(passages.length ? { relevantPassages: passages } : { excerpt: row.text?.slice(0, 1500) ?? null }),
+      },
+      summary: item!.title,
+    };
+  },
+});
+
+const listSessions = define({
+  name: 'list_sessions',
+  description: 'List capture sessions (batches of tabs the user caught together), newest first, with a few sample titles each.',
+  schema: z.object({ from: DateTime.optional(), to: DateTime.optional(), limit: z.number().int().min(1).max(20).optional() }),
+  label: () => '查看收纳批次',
+  async run(input, rt) {
+    const res = rt.sessions.list({ from: input.from, to: input.to, limit: input.limit ?? 8, previewSize: 5 });
+    return {
+      content: {
+        sessions: res.sessions.map((s) => ({
+          id: s.id,
+          name: s.name,
+          createdAt: s.createdAt,
+          itemCount: s.itemCount,
+          sample: s.preview.map((p) => ({ id: p.id, title: p.title })),
+        })),
+      },
+      summary: `${res.sessions.length} 个批次`,
+    };
+  },
+});
+
+const overview = define({
+  name: 'get_library_overview',
+  description: 'Overview of the whole library: counts per kind, most used tags and sites, and recent capture sessions.',
+  schema: z.object({}),
+  label: () => '查看资料库概况',
+  async run(_input, rt) {
+    const facets = rt.items.facets();
+    const counts = rt.repos.items.countByStatus();
+    const recent = rt.sessions.list({ limit: 5, previewSize: 0 });
+    return {
+      content: {
+        totals: counts,
+        kinds: facets.kinds,
+        topTags: facets.tags.slice(0, 25),
+        topDomains: facets.domains.slice(0, 12),
+        recentSessions: recent.sessions.map((s) => ({ id: s.id, name: s.name, createdAt: s.createdAt, itemCount: s.itemCount })),
+      },
+      summary: `共 ${counts.active} 条收藏`,
+    };
+  },
+});
+
+const updateMemories = define({
+  name: 'update_memories',
+  description: 'Organise saved pages: add or remove tags, archive or unarchive, or set a note. Changes are applied immediately and are reversible.',
+  schema: z.object({
+    ids: z.array(z.number().int()).min(1).max(50),
+    addTags: z.array(z.string().min(1).max(40)).max(10).optional(),
+    removeTags: z.array(z.string().min(1).max(40)).max(10).optional(),
+    archive: z.boolean().optional().describe('true = archive, false = move back to the active library'),
+    note: z.string().max(2000).optional().describe('Replaces the note of every listed item'),
+  }),
+  label: (input) => `整理 ${input.ids.length} 条收藏`,
+  async run(input, rt) {
+    const existing = input.ids.filter((id) => rt.repos.items.getSummaryRow(id));
+    if (!existing.length) return { content: { error: 'none of these ids exist' }, summary: '条目不存在', isError: true };
+    if (input.addTags?.length) rt.items.bulk({ ids: existing, action: 'add_tags', tags: input.addTags });
+    if (input.removeTags?.length) rt.items.bulk({ ids: existing, action: 'remove_tags', tags: input.removeTags });
+    if (input.archive !== undefined) rt.items.bulk({ ids: existing, action: input.archive ? 'archive' : 'unarchive' });
+    if (input.note !== undefined) for (const id of existing) rt.items.patch(id, { note: input.note });
+    return { content: { updated: existing.length, missing: input.ids.filter((id) => !existing.includes(id)) }, summary: `已整理 ${existing.length} 条` };
+  },
+});
+
+const proposeOpen = define({
+  name: 'propose_open',
+  description:
+    'Offer to reopen saved pages in the browser. The UI shows an "open" button; nothing opens until the user confirms. ' +
+    'Never claim the pages are already open.',
+  schema: z.object({
+    ids: z.array(z.number().int()).min(1).max(20),
+    groupTitle: z.string().max(60).optional().describe('Name for the tab group when opening several pages'),
+  }),
+  label: (input) => `准备打开 ${input.ids.length} 个页面`,
+  async run(input, rt) {
+    const ids = input.ids.filter((id) => rt.repos.items.getSummaryRow(id));
+    if (!ids.length) return { content: { error: 'none of these ids exist' }, summary: '条目不存在', isError: true };
+    rt.proposeAction({ id: newId('act'), type: 'open_items', itemIds: ids, groupTitle: input.groupTitle, state: 'proposed' });
+    return { content: { proposed: true, count: ids.length, note: 'An open button is shown to the user; wait for confirmation.' }, summary: '等待用户确认' };
+  },
+});
+
+const proposeCatch = define({
+  name: 'propose_catch',
+  description:
+    'Offer to catch (save and close) tabs that are open in the browser right now, chosen from the tab list in <context>. ' +
+    'The user reviews and confirms in the UI; never claim the tabs were closed.',
+  schema: z.object({
+    tabIds: z.array(z.number().int()).min(1).max(200).describe('tab ids from the <context> list'),
+    sessionName: z.string().max(60).optional().describe('Short name for this batch'),
+    closeAfter: z.boolean().optional().describe('Close the tabs after saving (default true)'),
+  }),
+  label: (input) => `挑选 ${input.tabIds.length} 个标签页`,
+  async run(input, rt) {
+    if (!rt.openTabs?.length) {
+      return {
+        content: { error: 'Open tabs are not available here. Ask the user to use the browser side panel with the extension installed.' },
+        summary: '无法读取标签页',
+        isError: true,
+      };
+    }
+    const byId = new Map(rt.openTabs.map((tab) => [tab.tabId, tab]));
+    const tabs = input.tabIds.flatMap((id) => {
+      const tab = byId.get(id);
+      return tab ? [{ tabId: tab.tabId, title: tab.title, url: tab.url }] : [];
+    });
+    if (!tabs.length) return { content: { error: 'tabIds are not in the open tab list' }, summary: '标签页不存在', isError: true };
+    rt.proposeAction({
+      id: newId('act'),
+      type: 'catch_tabs',
+      tabs,
+      sessionName: input.sessionName,
+      closeAfter: input.closeAfter ?? true,
+      state: 'proposed',
+    });
+    return { content: { proposed: true, count: tabs.length }, summary: '等待用户确认' };
+  },
+});
+
+export const AGENT_TOOLS: AgentTool[] = [
+  searchMemories,
+  listMemories,
+  getMemory,
+  listSessions,
+  overview,
+  updateMemories,
+  proposeOpen,
+  proposeCatch,
+];
+
+/** JSON Schemas for the model, generated once from the zod schemas (stable order → prompt-cache friendly). */
+export const AGENT_TOOL_SPECS: LlmToolSpec[] = AGENT_TOOLS.map((tool) => {
+  const schema = z.toJSONSchema(tool.schema, { io: 'input' }) as Record<string, unknown>;
+  delete schema.$schema;
+  return { name: tool.name, description: tool.description, inputSchema: schema };
+});
+
+export function nowIso(ms: number): string {
+  return toIso(ms);
+}

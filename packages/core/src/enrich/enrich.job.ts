@@ -1,0 +1,175 @@
+import type { ItemMeta } from '@memory-catch/contract';
+import type { CoreContext } from '../context';
+import { DeferJob, PermanentJobError, type JobHandler } from '../jobs/types';
+import { LlmError } from '../llm/errors';
+import type { LlmProvider } from '../llm/provider';
+import type { LlmClient, LlmMessage } from '../llm/types';
+import { parseJson, type ItemRow } from '../repo/rows';
+import type { CaptureService } from '../services/capture.service';
+import type { SessionsService } from '../services/sessions.service';
+import type { SettingsService } from '../services/settings.service';
+import { errorMessage } from '../util/errors';
+import { parseEnrichment, type Enrichment } from './parse';
+import { enrichSystemPrompt, enrichUserPrompt, REPAIR_PROMPT, sessionNameSystemPrompt } from './prompt';
+
+interface PipelineDeps {
+  ctx: CoreContext;
+  llm: LlmProvider;
+  settings: SettingsService;
+  capture: CaptureService;
+}
+
+function asJobError(error: unknown): Error {
+  if (error instanceof LlmError && error.permanent) return new PermanentJobError(error.message);
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+async function enrichOnce(llm: LlmClient, system: string, user: string): Promise<Enrichment> {
+  const messages: LlmMessage[] = [{ role: 'user', content: user }];
+  const first = await llm.complete({ system, messages, maxTokens: 1500 });
+  try {
+    return parseEnrichment(first.text);
+  } catch {
+    // one repair round: show the model its own output and ask for JSON only
+    const second = await llm.complete({
+      system,
+      messages: [...messages, { role: 'assistant', content: first.text || '（空）' }, { role: 'user', content: REPAIR_PROMPT }],
+      maxTokens: 1500,
+    });
+    try {
+      return parseEnrichment(second.text);
+    } catch (error) {
+      throw new PermanentJobError(`模型输出无法解析：${errorMessage(error)}`);
+    }
+  }
+}
+
+/** Only accept a model title when it is a cleanup of the current one (never an invented title). */
+function acceptTitle(current: string, proposed: string | undefined): string | undefined {
+  if (!proposed || proposed === current) return undefined;
+  const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+  return normalize(current).includes(normalize(proposed)) && proposed.length >= 4 ? proposed : undefined;
+}
+
+export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDeps): JobHandler {
+  return {
+    type: 'enrich',
+    lane: 'llm',
+    async run({ job, payload }) {
+      const itemId = job.item_id;
+      if (itemId === null) return;
+      const { repos, clock, scheduler } = ctx;
+      const row = repos.items.getRow(itemId);
+      if (!row) return;
+      if (row.extract_state === 'pending' || row.extract_state === 'running') {
+        throw new DeferJob(20_000, '等待正文抽取完成');
+      }
+      const client = llm.background();
+      if (!client) {
+        repos.items.update(itemId, { enrich_state: 'skipped', updated_at: clock.now() });
+        capture.emitItems([itemId]);
+        return;
+      }
+      const contentHash = row.text_hash ?? 'no-text';
+      if (!payload.force && row.enrich_state === 'done' && row.enriched_hash === contentHash) return;
+
+      repos.items.update(itemId, { enrich_state: 'running' });
+      capture.emitItems([itemId]);
+      let result: Enrichment;
+      try {
+        result = await enrichOnce(
+          client,
+          enrichSystemPrompt(settings.outputLanguage()),
+          enrichUserPrompt({
+            title: row.title,
+            url: row.url,
+            domain: row.domain,
+            meta: parseJson<ItemMeta>(row.meta, {}),
+            note: row.note,
+            text: row.text,
+            existingTags: repos.items.topTags(40),
+          }),
+        );
+      } catch (error) {
+        const jobError = asJobError(error);
+        if (!(jobError instanceof PermanentJobError)) {
+          // will be retried: show it as waiting, not as running
+          repos.items.update(itemId, { enrich_state: 'pending', last_error: `暂时失败，稍后自动重试：${errorMessage(jobError)}` });
+          capture.emitItems([itemId]);
+        }
+        throw jobError;
+      }
+      applyEnrichment(ctx, row, result, contentHash);
+      if (!row.text) scheduler.schedule('embed', { itemId }); // title-only items: re-index with the new summary
+      capture.emitItems([itemId]);
+    },
+    onFailed(job, error) {
+      const itemId = job.item_id;
+      if (itemId === null || !ctx.repos.items.getSummaryRow(itemId)) return;
+      ctx.repos.items.update(itemId, { enrich_state: 'failed', last_error: errorMessage(error) });
+      capture.emitItems([itemId]);
+    },
+  };
+}
+
+function applyEnrichment(ctx: CoreContext, row: ItemRow, result: Enrichment, contentHash: string): void {
+  const { repos, clock } = ctx;
+  repos.db.transaction(() => {
+    repos.items.update(row.id, {
+      summary: result.summary,
+      kind: row.kind ?? result.kind,
+      key_points: JSON.stringify(result.keyPoints),
+      keywords: JSON.stringify(result.keywords),
+      lang: row.lang ?? result.language ?? null,
+      ...(acceptTitle(row.title, result.title) ? { title: result.title } : {}),
+      enrich_state: 'done',
+      enriched_hash: contentHash,
+      // an extraction failure stays visible: it explains why there is no full text
+      ...(row.extract_state === 'failed' ? {} : { last_error: null }),
+      updated_at: clock.now(),
+    });
+    repos.items.setAiTags(row.id, result.tags);
+    repos.items.syncFts(row.id);
+  })();
+}
+
+const NAME_WAIT_MS = 3 * 60_000;
+
+export function createSessionNameHandler(deps: PipelineDeps & { sessions: SessionsService }): JobHandler {
+  const { ctx, llm, settings, sessions } = deps;
+  return {
+    type: 'name_session',
+    lane: 'llm',
+    async run({ job }) {
+      const sessionId = job.session_id;
+      if (sessionId === null) return;
+      const { repos, clock } = ctx;
+      const session = repos.sessions.get(sessionId);
+      if (!session || session.name_source !== 'none' || session.item_count < 2) return;
+      const client = llm.background();
+      if (!client) return;
+      const items = repos.items.summaries(repos.sessions.itemIds(sessionId, 30));
+      const waiting = items.some((i) => i.processing.enrich === 'pending' || i.processing.enrich === 'running');
+      if (waiting && clock.now() - job.created_at < NAME_WAIT_MS) throw new DeferJob(15_000, '等待条目理解完成');
+      const lines = items.map((i) => `- ${i.title}${i.summary ? `：${i.summary}` : ''}`).join('\n');
+      let text: string;
+      try {
+        text = (
+          await client.complete({
+            system: sessionNameSystemPrompt(settings.outputLanguage()),
+            messages: [{ role: 'user', content: lines }],
+            maxTokens: 60,
+          })
+        ).text;
+      } catch (error) {
+        throw asJobError(error);
+      }
+      const name = text
+        .split('\n')[0]!
+        .replace(/^["'“”「『《]+|["'“”」』》。.!！]+$/g, '')
+        .trim()
+        .slice(0, 40);
+      if (name && repos.sessions.get(sessionId)?.name_source === 'none') sessions.rename(sessionId, name, 'ai');
+    },
+  };
+}

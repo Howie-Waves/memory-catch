@@ -11,7 +11,9 @@
   "dependencies": {
     "@memory-catch/client": "workspace:*",
     "@memory-catch/contract": "workspace:*",
-    "@mozilla/readability": "^0.6.0"
+    "@memory-catch/extract": "workspace:*"
   },
-  "devDependencies": { "@types/chrome": "^0.3.9" }
+  "devDependencies": {
+    "@types/chrome": "^0.3.9"
+  }
 }
