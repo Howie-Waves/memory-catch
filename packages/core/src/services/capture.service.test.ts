@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CaptureService, PDF_UPLOAD_GRACE_MS } from './capture.service';
+import { CaptureService, PAPER_FULLTEXT_DELAY_MS, PDF_UPLOAD_GRACE_MS } from './capture.service';
+import { createExtractHandler } from '../extract/extract.job';
 import { createTestContext, queuedJobs } from '../test/harness';
 import { captureRequest, htmlTab, SAMPLE_PAGES } from '../test/fixtures';
 import { makePdf } from '../test/pdf';
@@ -39,9 +40,74 @@ describe('CaptureService.capture', () => {
         { url: 'https://arxiv.org/pdf/2502.11089v2', title: '2502.11089v2.pdf', content: { kind: 'pdf' } },
       ]),
     );
-    expect(res.results[0]!.itemId).toBe(res.results[1]!.itemId);
-    expect(res.results[1]).toMatchObject({ status: 'updated', needsPdfUpload: false });
-    expect(t.repos.items.getRow(res.results[0]!.itemId!)!.capture_count).toBe(1);
+    const id = res.results[0]!.itemId!;
+    expect(res.results[1]!.itemId).toBe(id);
+    // the PDF is the full paper, so the extension is asked for it — but the item keeps linking to the abstract page
+    expect(res.results[1]).toMatchObject({ status: 'updated', needsPdfUpload: true });
+    const row = t.repos.items.getRow(id)!;
+    expect(row.capture_count).toBe(1);
+    expect(row.url).toBe('https://arxiv.org/abs/2502.11089');
+    expect(queuedJobs(t.repos)).toContainEqual(expect.objectContaining({ type: 'extract', item_id: id, run_after: t.clock.now() + PDF_UPLOAD_GRACE_MS }));
+  });
+
+  const abstractPage = (pdfUrl = 'https://arxiv.org/pdf/2502.11089') => ({
+    ...htmlTab('https://arxiv.org/abs/2502.11089', `[2502.11089] ${sparse.title}`, sparse.text),
+    content: { kind: 'html' as const, text: sparse.text, meta: { pdfUrl, arxivId: '2502.11089', authors: ['Jingyang Yuan'] } },
+  });
+  const fullPaper = makePdf(
+    Array.from({ length: 40 }, (_, i) => `Section ${i + 1}. NSA combines compressed attention, selected attention and sliding window attention with a learned gate.`),
+    { title: '' },
+  );
+
+  it('fetches the full text of a paper saved from its abstract page, keeping title and link', async () => {
+    const res = service.capture(captureRequest([abstractPage()]));
+    const id = res.results[0]!.itemId!;
+    expect(t.repos.items.getRow(id)!.title).toBe(sparse.title); // "[2502.11089] " is dropped
+    expect(queuedJobs(t.repos)).toContainEqual(expect.objectContaining({ type: 'extract', item_id: id, run_after: t.clock.now() + PAPER_FULLTEXT_DELAY_MS }));
+
+    const requested: string[] = [];
+    const handler = createExtractHandler(t.ctx, service, {
+      fetchImpl: (async (url: string) => {
+        requested.push(url);
+        return new Response(new Uint8Array(fullPaper), { headers: { 'content-type': 'application/pdf' } });
+      }) as typeof fetch,
+    });
+    t.runner.register(handler);
+    t.clock.advance(PAPER_FULLTEXT_DELAY_MS);
+    await t.runner.drain();
+    expect(requested).toEqual(['https://arxiv.org/pdf/2502.11089']);
+    const row = t.repos.items.getRow(id)!;
+    expect(row.text).toContain('Section 40. NSA combines');
+    expect(row.content_source).toBe('pdf');
+    expect(row.url).toBe('https://arxiv.org/abs/2502.11089');
+    expect(row.title).toBe(sparse.title);
+    expect(JSON.parse(row.meta).authors).toEqual(['Jingyang Yuan']);
+  });
+
+  it('leaves the abstract alone when the PDF link leads to a login page', async () => {
+    const id = service.capture(captureRequest([abstractPage('https://publisher.example/pdf/1')])).results[0]!.itemId!;
+    t.runner.register(
+      createExtractHandler(t.ctx, service, {
+        fetchImpl: (async () => new Response('<html><body>Please sign in</body></html>', { headers: { 'content-type': 'text/html' } })) as typeof fetch,
+      }),
+    );
+    t.clock.advance(PAPER_FULLTEXT_DELAY_MS);
+    await t.runner.drain();
+    const row = t.repos.items.getRow(id)!;
+    expect(row.text).toBe(sparse.text);
+    expect(row.extract_state).toBe('done');
+  });
+
+  it('does not let the abstract page replace the full text of a PDF saved earlier', async () => {
+    const res = service.capture(captureRequest([{ url: 'https://arxiv.org/pdf/2502.11089', title: '2502.11089.pdf', content: { kind: 'pdf' } }]));
+    const id = res.results[0]!.itemId!;
+    await service.attachPdf(id, fullPaper);
+    service.capture(captureRequest([abstractPage()]));
+    const row = t.repos.items.getRow(id)!;
+    expect(row.text).toContain('Section 40.');
+    expect(row.url).toBe('https://arxiv.org/abs/2502.11089'); // the landing page becomes the link
+    expect(row.title).toBe(sparse.title); // the placeholder file name is replaced
+    expect(JSON.parse(row.meta)).toMatchObject({ arxivId: '2502.11089', authors: ['Jingyang Yuan'] });
   });
 
   it('is idempotent when the same request is retried', () => {

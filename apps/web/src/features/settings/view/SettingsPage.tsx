@@ -8,6 +8,7 @@ import { Button, Card, Dialog, Field, Input, Kbd, Select, Skeleton, Switch, useT
 import { useI18n } from '../../../shared/i18n';
 import { applyTheme, loadTheme, type ThemePreference } from '../../../shared/lib/theme';
 import { EndpointForm } from './EndpointForm';
+import { UsageTable } from './UsageTable';
 
 function Section({ icon, title, description, children }: { icon: ReactNode; title: string; description?: string; children: ReactNode }) {
   return (
@@ -250,6 +251,7 @@ export function SettingsPage() {
             </Button>
           </div>
         </div>
+        <UsageTable />
       </Section>
 
       <EmbeddingSection />

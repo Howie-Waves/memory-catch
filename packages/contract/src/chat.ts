@@ -66,6 +66,7 @@ export type AgentAction = z.infer<typeof AgentAction>;
 
 export const ToolTraceEntry = z.object({
   id: z.string(),
+  /** Tool name, or "note" for the assistant's own narration between lookups. */
   name: z.string(),
   /** Human readable, e.g. "搜索：稀疏注意力". */
   label: z.string(),
@@ -102,6 +103,11 @@ export const ChatEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_start'), id: z.string(), name: z.string(), label: z.string() }),
   z.object({ type: z.literal('tool_end'), id: z.string(), ok: z.boolean(), summary: z.string() }),
   z.object({ type: z.literal('text_delta'), delta: z.string() }),
+  /**
+   * The text streamed in the last step only narrated a lookup ("让我查一下…"): it moves out of the
+   * answer into the tool trace (as an entry named "note").
+   */
+  z.object({ type: z.literal('narration'), text: z.string() }),
   z.object({ type: z.literal('citations'), items: z.array(ItemSummary) }),
   z.object({ type: z.literal('action'), action: AgentAction }),
   z.object({ type: z.literal('done'), message: UIMessage }),

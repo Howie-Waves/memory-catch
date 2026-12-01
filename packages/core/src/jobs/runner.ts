@@ -91,6 +91,11 @@ export class JobRunner implements JobScheduler {
     await Promise.allSettled([...this.inflight]);
   }
 
+  /** Runs waiting jobs of these types now instead of at their scheduled time. */
+  wake(types: JobType[]): void {
+    if (this.opts.jobs.advance(types, this.opts.clock.now())) this.kick();
+  }
+
   /** Wakes the runner (call after enqueueing outside of schedule()). */
   kick(): void {
     if (!this.started) return;

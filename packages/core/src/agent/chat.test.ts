@@ -45,11 +45,38 @@ describe('ChatService', () => {
     expect(types.slice(-2)).toEqual(['citations', 'done']);
     const citations = events.find((e) => e.type === 'citations');
     expect(citations?.type === 'citations' && citations.items.map((i) => i.id)).toEqual([ids.kvcache]);
-    expect(done.message).toMatchObject({ status: 'complete', toolTrace: [{ name: 'search_memories', label: '搜索：KV cache 量化', ok: true }] });
+    // "我来搜一下。" narrates the lookup: it moves from the answer into the trace
+    expect(types.indexOf('narration')).toBeLessThan(types.indexOf('tool_start'));
+    expect(done.message).toMatchObject({
+      status: 'complete',
+      toolTrace: [
+        { name: 'note', label: '我来搜一下。' },
+        { name: 'search_memories', label: '搜索：KV cache 量化', ok: true },
+      ],
+    });
     expect(done.message.text).toContain(`[#${ids.kvcache}]`);
-    expect(done.message.text.startsWith('我来搜一下。\n\n应该是这篇')).toBe(true);
+    expect(done.message.text.startsWith('应该是这篇')).toBe(true);
     expect(done.message.citations.map((c) => c.id)).toEqual([ids.kvcache]);
     await core.close();
+  });
+
+  it('keeps text written before an action in the answer, and never leaves the answer empty', async () => {
+    const llm = new ScriptedLlm((req, i) => {
+      if (i === 0) return { toolCalls: [{ name: 'search_memories', input: { query: 'webhook' } }] };
+      if (i === 1) return { text: `就是这篇 [#${lastToolResults(req)[0]!.parsed.results[0].id}]，要打开吗？`, toolCalls: [{ name: 'propose_open', input: { ids: [lastToolResults(req)[0]!.parsed.results[0].id] } }] };
+      return { text: '' };
+    });
+    const { core, ids } = await seeded(llm);
+    const { done } = await chatOnce(core, { message: 'webhook 签名那篇' });
+    expect(done.message.text).toBe(`就是这篇 [#${ids.webhook}]，要打开吗？`);
+    expect(done.message.toolTrace.map((t) => t.name)).toEqual(['search_memories', 'propose_open']);
+
+    const onlyNarration = new ScriptedLlm(() => ({ text: '我再查一下。', toolCalls: [{ name: 'search_memories', input: { query: 'x' } }] }));
+    const second = await seeded(onlyNarration);
+    const result = await chatOnce(second.core, { message: '找找看' });
+    expect(result.done.message.text).toContain('我再查一下。'); // ran out of steps: the narration is all there is
+    await core.close();
+    await second.core.close();
   });
 
   it('puts time and open tabs in the turn context and abbreviates unchanged tab lists', async () => {

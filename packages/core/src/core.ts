@@ -16,6 +16,8 @@ import type { JobLane } from './jobs/types';
 import { LlmError } from './llm/errors';
 import { TASK_MARKERS } from './llm/markers';
 import { LlmProvider } from './llm/provider';
+import { ModelHealth } from './llm/health';
+import { OUTAGE_MESSAGES } from './llm/errors';
 import type { LlmClient, LlmEndpoint } from './llm/types';
 import { createRepos, type Repos } from './repo';
 import { SearchService } from './search/search.service';
@@ -26,6 +28,7 @@ import { SessionsService } from './services/sessions.service';
 import { SettingsService, type SettingsEnv } from './services/settings.service';
 import { StatsService } from './services/stats.service';
 import { systemClock, type Clock } from './util/clock';
+import { localDay } from './util/day';
 import { errorMessage } from './util/errors';
 import { createLogger, type Logger } from './util/logger';
 
@@ -99,7 +102,14 @@ export function createCore(opts: CoreOptions): Core {
     version: config.version,
     fakeLlm: Boolean(opts.fakeLlm || opts.llm),
   });
-  const llm = new LlmProvider(settings, { fake: Boolean(opts.fakeLlm), override: opts.llm });
+  const health = new ModelHealth(clock, logger);
+  health.onRecovered(() => runner.wake(['enrich', 'name_session']));
+  const llm = new LlmProvider(settings, {
+    fake: Boolean(opts.fakeLlm),
+    override: opts.llm,
+    health,
+    onUsage: (slot, model, usage) => repos.usage.record(localDay(clock.now()), slot, model, usage),
+  });
   const embeddings = new EmbeddingService(ctx, () =>
     opts.embedder !== undefined
       ? opts.embedder
@@ -129,6 +139,7 @@ export function createCore(opts: CoreOptions): Core {
 
   settings.onChange((change) => {
     if (change.embedding) embeddings.reload();
+    if (change.llm) health.reset();
     if (change.llm && llm.background()) requeueEnrichment(['skipped', 'failed']);
     bus.emit({ type: 'settings.changed' });
   });
@@ -170,6 +181,16 @@ export function createCore(opts: CoreOptions): Core {
       return requeueEnrichment(['pending', 'running', 'done', 'skipped', 'failed']);
     },
     start() {
+      // pages whose understanding failed only because the model was unreachable get another go
+      const outageFailures = repos.items.idsWhere(
+        `enrich_state = 'failed' AND (${OUTAGE_MESSAGES.map(() => 'last_error LIKE ?').join(' OR ')})`,
+        ...OUTAGE_MESSAGES.map((m) => `${m}%`),
+      );
+      for (const itemId of outageFailures) {
+        repos.items.update(itemId, { enrich_state: 'pending', last_error: null });
+        runner.schedule('enrich', { itemId });
+      }
+      if (outageFailures.length) logger.info(`重新安排了 ${outageFailures.length} 条之前因连不上模型而失败的后台理解`);
       runner.start();
       if (embeddings.current) embeddings.reindexMissing();
     },

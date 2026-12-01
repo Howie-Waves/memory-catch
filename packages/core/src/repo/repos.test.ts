@@ -18,7 +18,7 @@ const count = (sql: string, ...params: unknown[]) => db.prepare(sql).pluck().get
 describe('migrations', () => {
   it('is idempotent', () => {
     expect(migrate(db)).toEqual([]);
-    expect(count('SELECT COUNT(*) FROM schema_migrations')).toBe(1);
+    expect(count('SELECT COUNT(*) FROM schema_migrations')).toBe(2);
   });
 });
 

@@ -2,6 +2,7 @@ import type { ItemMeta } from '@memory-catch/contract';
 import type { CoreContext } from '../context';
 import { DeferJob, PermanentJobError, type JobHandler } from '../jobs/types';
 import { LlmError } from '../llm/errors';
+import { isOutage } from '../llm/health';
 import type { LlmProvider } from '../llm/provider';
 import type { LlmClient, LlmMessage } from '../llm/types';
 import { parseJson, type ItemRow } from '../repo/rows';
@@ -20,6 +21,14 @@ interface PipelineDeps {
 }
 
 const SHORT_TEXT_CHARS = 3_000;
+/** Minimum wait before trying an unreachable model again from a queued job. */
+const OUTAGE_RETRY_MS = 10_000;
+
+/** While the model is unreachable, background jobs wait (without using up their retries) until it is back. */
+function waitForModel(llm: LlmProvider, client: LlmClient): DeferJob | null {
+  const wait = llm.health?.waitMs(client.providerKey) ?? 0;
+  return wait > 0 ? new DeferJob(wait + Math.round(Math.random() * 2_000), '等待模型恢复') : null;
+}
 
 function asJobError(error: unknown): Error {
   if (error instanceof LlmError && error.permanent) return new PermanentJobError(error.message);
@@ -86,6 +95,14 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
       }
       const contentHash = row.text_hash ?? 'no-text';
       if (!payload.force && row.enrich_state === 'done' && row.enriched_hash === contentHash) return;
+      const outage = waitForModel(llm, client);
+      if (outage) {
+        if (row.enrich_state !== 'pending') {
+          repos.items.update(itemId, { enrich_state: 'pending' });
+          capture.emitItems([itemId]);
+        }
+        throw outage;
+      }
 
       repos.items.update(itemId, { enrich_state: 'running' });
       capture.emitItems([itemId]);
@@ -105,6 +122,12 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
           },
         );
       } catch (error) {
+        if (isOutage(error)) {
+          // not this page's fault: wait for the model instead of failing the page
+          repos.items.update(itemId, { enrich_state: 'pending', last_error: `暂时连不上模型，恢复后会自动继续：${errorMessage(error)}` });
+          capture.emitItems([itemId]);
+          throw waitForModel(llm, client) ?? new DeferJob(OUTAGE_RETRY_MS, '等待模型恢复');
+        }
         const jobError = asJobError(error);
         if (!(jobError instanceof PermanentJobError)) {
           // will be retried: show it as waiting, not as running
@@ -162,6 +185,8 @@ export function createSessionNameHandler(deps: PipelineDeps & { sessions: Sessio
       if (!session || session.name_source !== 'none' || session.item_count < 2) return;
       const client = llm.background();
       if (!client) return;
+      const outage = waitForModel(llm, client);
+      if (outage) throw outage;
       const items = repos.items.summaries(repos.sessions.itemIds(sessionId, 30));
       const waiting = items.some((i) => i.processing.enrich === 'pending' || i.processing.enrich === 'running');
       if (waiting && clock.now() - job.created_at < NAME_WAIT_MS) throw new DeferJob(15_000, '等待条目理解完成');
@@ -176,6 +201,7 @@ export function createSessionNameHandler(deps: PipelineDeps & { sessions: Sessio
           })
         ).text;
       } catch (error) {
+        if (isOutage(error)) throw waitForModel(llm, client) ?? new DeferJob(OUTAGE_RETRY_MS, '等待模型恢复');
         throw asJobError(error);
       }
       const name = text

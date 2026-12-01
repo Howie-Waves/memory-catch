@@ -28,6 +28,7 @@ import type {
   Settings,
   SettingsUpdateInput,
   Stats,
+  UsageReport,
   TestLlmRequestInput,
   TestLlmResponse,
 } from '@memory-catch/contract';
@@ -45,6 +46,7 @@ export function createApiClient(opts: HttpOptions) {
     // system
     health: () => get<Health>('/health'),
     stats: () => get<Stats>('/stats'),
+    usage: () => get<UsageReport>('/usage'),
     eventsUrl: () => http.url('/events'),
     openApiUrl: () => http.url('/openapi.json'),
 

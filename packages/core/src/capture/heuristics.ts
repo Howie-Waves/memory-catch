@@ -78,12 +78,39 @@ export function guessKind(url: string, domain: string, meta?: ItemMeta): ItemKin
   return null;
 }
 
-/** Strips "| Site" / " - Site" suffixes that add noise to titles. */
+/** Site boilerplate in front of the real title. */
+const TITLE_PREFIXES = [
+  /^GitHub - (?=[\w.-]+\/[\w.-]+)/, // "GitHub - owner/repo: description"
+  /^Paper page - /i, // Hugging Face papers
+  /^\[\d{4}\.\d{4,5}(?:v\d+)?\]\s+/, // arXiv "[2502.11089] Title" (the id is kept in the metadata)
+];
+/** Trailing parts that name a site or its section rather than the page. */
+const SITE_SUFFIX =
+  /^(?:wikipedia|维基百科.*|百度百科|知乎|掘金|简书|博客园|csdn博客|medium|youtube|哔哩哔哩.*|bilibili|.+\bdocumentation|.+\bdocs|.+文档|.+网络日志|.+的博客|.+'s blog)$/i;
+/** Chinese sites often glue their name on without spaces: "标题-CSDN博客". */
+const GLUED_SUFFIX = /\s*[-_|—]\s*(?:CSDN博客|博客园|简书|掘金|知乎)$/i;
+
+/** Strips site boilerplate ("GitHub - ", "[2502.11089] ", "| MDN", " - Wikipedia") from page titles. */
 export function cleanTitle(title: string, siteName?: string): string {
-  let t = title.replace(/\s+/g, ' ').trim();
-  if (siteName) {
-    const escaped = siteName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    t = t.replace(new RegExp(`\\s*[|\\-–—·]\\s*${escaped}\\s*$`, 'i'), '').trim();
+  const original = title.replace(/\s+/g, ' ').trim();
+  let t = original;
+  for (const prefix of TITLE_PREFIXES) t = t.replace(prefix, '');
+  t = t.replace(GLUED_SUFFIX, '');
+  const site = siteName?.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (site) {
+    const escaped = site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    t = t.replace(new RegExp(`\\s*[|\\-–—·]\\s*${escaped}\\s*$`, 'i'), '');
   }
-  return t;
+  // one trailing " | X" / " - X" / " — X" part that names the site
+  const separators = [...t.matchAll(/\s+[|\-–—·]\s+/g)];
+  const last = separators.at(-1);
+  if (last?.index !== undefined) {
+    const head = t.slice(0, last.index).trim();
+    const tail = t.slice(last.index + last[0].length).trim();
+    const lower = tail.toLowerCase();
+    const namesSite = Boolean(site) && lower.length >= 3 && (site === lower || site!.startsWith(`${lower} `) || lower.startsWith(`${site} `) || lower.startsWith(site!));
+    if (head.length >= 4 && tail.length <= 60 && (namesSite || SITE_SUFFIX.test(tail))) t = head;
+  }
+  t = t.trim();
+  return t.length >= 2 ? t : original;
 }

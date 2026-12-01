@@ -22,7 +22,7 @@ const health = {
   name: 'memory-catch' as const,
   version: '0.1.0',
   apiVersion: 'v1' as const,
-  llm: { configured: true, model: 'step-3.5-flash', fake: false },
+  llm: { configured: true, model: 'step-3.5-flash', fake: false, reachable: true },
   embedder: stats(0).embedder,
   items: 2,
 };

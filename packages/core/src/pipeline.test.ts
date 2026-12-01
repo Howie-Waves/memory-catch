@@ -55,7 +55,7 @@ describe('enrichment', () => {
     const { core } = createTestCore({ llm });
     const res = core.capture.capture(captureRequest([htmlTab(SAMPLE_PAGES.webhook.url, SAMPLE_PAGES.webhook.title, SAMPLE_PAGES.webhook.text)]));
     await core.runner.drain();
-    expect(core.items.get(res.results[0]!.itemId!).title).toBe(SAMPLE_PAGES.webhook.title);
+    expect(core.items.get(res.results[0]!.itemId!).title).toBe('Check the webhook signatures'); // cleaned at capture, never replaced
     await core.close();
   });
 
@@ -89,8 +89,8 @@ describe('enrichment', () => {
     const res = core.capture.capture(captureRequest([htmlTab(SAMPLE_PAGES.sparse.url, SAMPLE_PAGES.sparse.title, SAMPLE_PAGES.sparse.text)]));
     const id = res.results[0]!.itemId!;
     await core.runner.drain();
-    expect(core.items.get(id).processing.enrich).toBe('pending'); // waiting for the retry
-    clock.advance(1_000);
+    expect(core.items.get(id).processing.enrich).toBe('pending'); // waiting for the model
+    clock.advance(13_000); // first outage window (10s) plus jitter
     await core.runner.drain();
     expect(core.items.get(id).processing.enrich).toBe('done');
 
@@ -100,6 +100,49 @@ describe('enrichment', () => {
     expect(failed.processing.enrich).toBe('failed');
     expect(failed.processing.error).toMatch(/API Key/);
     expect(calls).toBe(3);
+    await core.close();
+  });
+
+  it('waits out a model outage without failing pages, probing once per window, and resumes by itself', async () => {
+    let down = true;
+    let calls = 0;
+    const llm = new ScriptedLlm(() => {
+      calls++;
+      return down ? { error: new LlmError('connection', 'ECONNREFUSED') } : { text: enrichJson() };
+    });
+    const { core, clock } = createTestCore({ llm });
+    const pages = Object.values(SAMPLE_PAGES);
+    const ids = core.capture.capture(captureRequest(pages.map((p) => htmlTab(p.url, p.title, p.text)))).results.map((r) => r.itemId!);
+    await core.runner.drain();
+    expect(calls).toBeLessThanOrEqual(2); // the first jobs probe; the rest wait without calling
+    for (let hour = 0; hour < 5; hour++) {
+      const before = calls;
+      clock.advance(15 * 60_000);
+      await core.runner.drain();
+      expect(calls - before).toBeLessThanOrEqual(2);
+    }
+    for (const id of ids) {
+      const item = core.items.get(id);
+      expect(item.processing.enrich).toBe('pending'); // never "failed" just because the network is down
+      expect(item.processing.error ?? '').not.toMatch(/最终/);
+    }
+    expect(core.items.get(ids[0]!).processing.error).toMatch(/暂时连不上模型/);
+
+    down = false;
+    clock.advance(15 * 60_000 + 5_000); // past the window and its jitter
+    await core.runner.drain();
+    for (const id of ids) expect(core.items.get(id).processing.enrich).toBe('done');
+    await core.close();
+  });
+
+  it('retries pages that failed during an outage when the service starts again', async () => {
+    const { core } = createTestCore({ llm: new ScriptedLlm(() => ({ text: enrichJson() })) });
+    const id = core.capture.capture(captureRequest([htmlTab(SAMPLE_PAGES.sparse.url, SAMPLE_PAGES.sparse.title, SAMPLE_PAGES.sparse.text)])).results[0]!.itemId!;
+    core.repos.jobs.cancelQueued('enrich', id);
+    core.repos.items.update(id, { enrich_state: 'failed', last_error: '无法连接到模型服务，请检查地址、网络或代理（Connection error.）' });
+    core.start();
+    await core.runner.drain();
+    expect(core.items.get(id).processing.enrich).toBe('done');
     await core.close();
   });
 

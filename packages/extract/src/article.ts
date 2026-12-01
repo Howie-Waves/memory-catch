@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import type { ItemMeta } from '@memory-catch/contract';
+import { resolveLang } from './lang';
 import { readMeta } from './meta';
 import { htmlToText } from './text';
 
@@ -18,6 +19,37 @@ export interface ExtractOptions {
   maxChars?: number;
   /** Below this many characters the readable article is considered a miss and body text is used. */
   minArticleChars?: number;
+  /**
+   * Tells which elements the page does not render. Defaults to the browser's own answer on a live page;
+   * without one (server-side parsing) nothing is treated as hidden.
+   */
+  isHidden?: (el: Element) => boolean;
+}
+
+/** The browser's own visibility check, when `doc` is a live page in a browser that has it. */
+function liveHiddenCheck(doc: Document): ((el: Element) => boolean) | null {
+  type Checkable = Element & { checkVisibility?: () => boolean };
+  if (typeof (doc.documentElement as Checkable | null)?.checkVisibility !== 'function') return null;
+  return (el) => !(el as Checkable).checkVisibility!();
+}
+
+/**
+ * Removes from `copy` what the live page does not show — help dialogs, menus, inactive tabs —
+ * so it cannot pass for the article. Collapsed sections (<details>, hidden="until-found") stay:
+ * they are real content the reader can expand.
+ */
+function pruneUnrendered(live: Document, copy: Document, isHidden: (el: Element) => boolean): void {
+  if (!live.body || !copy.body) return;
+  const liveEls = live.body.querySelectorAll('*');
+  const copyEls = copy.body.querySelectorAll('*');
+  if (liveEls.length !== copyEls.length || liveEls.length > 80_000) return;
+  for (let i = 0; i < liveEls.length; i++) {
+    const target = copyEls[i]!;
+    if (!target.isConnected) continue; // an ancestor is already gone
+    const el = liveEls[i]!;
+    if (el.closest('details:not([open]), [hidden="until-found"]')) continue;
+    if (isHidden(el)) target.remove();
+  }
 }
 
 /** Parses HTML into a container that never loads images or runs scripts. */
@@ -38,17 +70,21 @@ export function extractArticle(doc: Document, opts: ExtractOptions = {}): Extrac
   const minChars = opts.minArticleChars ?? 200;
   const { title: metaTitle, lang: metaLang, ...meta } = readMeta(doc);
 
+  const visible = doc.cloneNode(true) as Document;
+  const isHidden = opts.isHidden ?? liveHiddenCheck(doc);
+  if (isHidden) pruneUnrendered(doc, visible, isHidden);
+
   let article: ReturnType<Readability['parse']>;
   try {
-    const clone = doc.cloneNode(true) as Document;
-    article = new Readability(clone, { charThreshold: minChars }).parse();
+    // Readability rearranges the document it reads, so it gets its own copy
+    article = new Readability(visible.cloneNode(true) as Document, { charThreshold: minChars }).parse();
   } catch {
     article = null;
   }
 
   let text = article?.content ? htmlToText(inertContainer(doc, article.content)) : '';
-  if (text.length < minChars && doc.body) {
-    const fallback = htmlToText(doc.body);
+  if (text.length < minChars && visible.body) {
+    const fallback = htmlToText(visible.body);
     if (fallback.length > text.length) text = fallback;
   }
 
@@ -57,7 +93,7 @@ export function extractArticle(doc: Document, opts: ExtractOptions = {}): Extrac
     text: text.slice(0, maxChars),
     byline: article?.byline?.trim() || undefined,
     excerpt: article?.excerpt?.trim() || meta.description,
-    lang: article?.lang?.trim() || metaLang,
+    lang: resolveLang(text, article?.lang?.trim() || metaLang),
     siteName: article?.siteName?.trim() || meta.siteName,
     publishedTime: article?.publishedTime?.trim() || meta.publishedAt,
     meta,

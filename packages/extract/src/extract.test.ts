@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseHTML } from 'linkedom';
-import { extractArticle, readMeta } from './index';
+import { extractArticle, readMeta, resolveLang } from './index';
 
 const doc = (html: string) => parseHTML(html).document as unknown as Document;
 
@@ -50,6 +50,40 @@ describe('extractArticle', () => {
 
   it('caps the text length', () => {
     expect(extractArticle(doc(BLOG), { maxChars: 50 }).text).toHaveLength(50);
+  });
+
+  // shaped like an mdBook page: a hidden keyboard-help dialog before the chapter, and a template lang="en"
+  const BOOK = `<!doctype html><html lang="en"><head><title>异步编程基础 - Rust 程序设计语言 简体中文版</title></head><body>
+    <div id="help" class="hidden"><h2>Keyboard shortcuts</h2><p>Press ← or → to navigate between chapters. Press S or / to search in the book. Press ? to show this help. Press Esc to hide this help.</p></div>
+    <main><h1>异步编程基础：Async、Await、Future 与 Stream</h1>
+    ${Array.from({ length: 6 }, (_, i) => `<p>第 ${i + 1} 段：许多操作需要等待一段时间才能完成，例如网络请求和文件读写。异步编程让程序在等待时可以去做别的事情，Rust 用 Future 和 async/await 语法来表达这种并发。</p>`).join('\n')}
+    <details><summary>延伸阅读</summary><p>执行器会在 Future 可以继续时轮询它，这部分内容默认折叠。</p></details>
+    </main></body></html>`;
+  const hiddenByClass = (el: Element) => el.classList.contains('hidden');
+
+  it('leaves out what the page does not show, but keeps collapsed sections', () => {
+    const result = extractArticle(doc(BOOK), { isHidden: hiddenByClass });
+    expect(result.text).not.toContain('Keyboard shortcuts');
+    expect(result.text).toContain('第 1 段');
+    expect(result.text).toContain('执行器会在 Future 可以继续时轮询它');
+  });
+
+  it('trusts the text over a template lang attribute', () => {
+    expect(extractArticle(doc(BOOK), { isHidden: hiddenByClass }).lang).toBe('zh');
+    expect(extractArticle(doc(BLOG)).lang).toBe('en');
+    expect(extractArticle(doc(BLOG.replace('lang="en"', ''))).lang).toBe('en');
+    expect(extractArticle(doc(BLOG.replace('lang="en"', 'lang="zh-CN"'))).lang).toBe('en');
+  });
+});
+
+describe('resolveLang', () => {
+  it('keeps a matching declaration and fixes a wrong one', () => {
+    const zh = '这是一段中文内容，讲的是注意力机制和长上下文建模，里面也会夹杂一些 English terms 比如 Transformer。'.repeat(3);
+    expect(resolveLang(zh, 'zh-CN')).toBe('zh-CN');
+    expect(resolveLang(zh, 'en')).toBe('zh');
+    expect(resolveLang('日本語のテキストです。注意機構について説明します。'.repeat(4), 'en')).toBe('ja');
+    expect(resolveLang('Ein kurzer deutscher Text über Aufmerksamkeit und lange Kontexte.'.repeat(2), 'de')).toBe('de');
+    expect(resolveLang('short', 'fr')).toBe('fr');
   });
 });
 

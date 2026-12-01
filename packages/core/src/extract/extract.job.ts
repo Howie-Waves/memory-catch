@@ -1,7 +1,9 @@
 import type { CoreContext } from '../context';
 import { PermanentJobError, type JobHandler } from '../jobs/types';
 import type { CaptureService } from '../services/capture.service';
+import { parseJson } from '../repo/rows';
 import { errorMessage } from '../util/errors';
+import { wordCount } from '../util/text';
 import { fetchResource, type FetchOptions } from './fetcher';
 import { extractHtml } from './html';
 import { extractPdf } from './pdf';
@@ -41,12 +43,27 @@ export function createExtractHandler(
     throw new PermanentJobError(`无法读取这种内容（${resource.contentType || '未知类型'}）`);
   }
 
+  /** Swaps a paper's abstract-only text for its PDF's full text; the title and metadata stay. */
+  async function fullText(itemId: number, url: string): Promise<void> {
+    const row = ctx.repos.items.getSummaryRow(itemId);
+    if (!row || row.content_source === 'pdf') return; // the extension uploaded it meanwhile
+    const resource = await fetchResource(url, fetchOptions);
+    if (resource.kind !== 'pdf' || !resource.bytes) return; // paywalls answer with a login page
+    const pdf = await extractPdf(resource.bytes);
+    if (wordCount(pdf.text) <= row.word_count * 1.5) return;
+    capture.applyExtractedText(itemId, { text: pdf.text, source: 'pdf' });
+  }
+
   return {
     type: 'extract',
     lane: 'extract',
-    async run({ job }) {
+    async run({ job, payload }) {
       const itemId = job.item_id;
       if (itemId === null) return;
+      if (payload.mode === 'pdf_fulltext') {
+        if (typeof payload.url === 'string') await fullText(itemId, payload.url);
+        return;
+      }
       const row = ctx.repos.items.getSummaryRow(itemId);
       if (!row) return;
       if (row.extract_state === 'done' && row.text_hash) return; // e.g. the extension uploaded the PDF meanwhile
@@ -66,6 +83,11 @@ export function createExtractHandler(
     onFailed(job, error) {
       const itemId = job.item_id;
       if (itemId === null || !ctx.repos.items.getSummaryRow(itemId)) return;
+      // the item already has its landing page's text; the full text was a bonus
+      if (parseJson<{ mode?: string }>(job.payload, {}).mode === 'pdf_fulltext') {
+        ctx.logger.info(`没能下载论文全文（条目 #${itemId}）：${errorMessage(error)}`);
+        return;
+      }
       ctx.repos.items.update(itemId, { extract_state: 'failed', last_error: `抓取正文失败：${errorMessage(error)}` });
       // still understand and index what we have (title, URL), so the item stays findable
       ctx.scheduler.schedule('enrich', { itemId });

@@ -25,7 +25,13 @@ export const Health = z.object({
   name: z.literal('memory-catch'),
   version: z.string(),
   apiVersion: z.literal('v1'),
-  llm: z.object({ configured: z.boolean(), model: z.string().nullable(), fake: z.boolean() }),
+  llm: z.object({
+    configured: z.boolean(),
+    model: z.string().nullable(),
+    fake: z.boolean(),
+    /** False while the model can't be reached (background understanding waits and resumes by itself). */
+    reachable: z.boolean(),
+  }),
   embedder: EmbedderStatus,
   items: z.number().int(),
 });
@@ -44,3 +50,23 @@ export const Stats = z.object({
   embedder: EmbedderStatus,
 });
 export type Stats = z.infer<typeof Stats>;
+
+export const UsageTotals = z.object({
+  calls: z.number().int(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+});
+export type UsageTotals = z.infer<typeof UsageTotals>;
+
+/** Usage split by what the model was used for: chat answers, or background understanding of saved pages. */
+export const UsagePeriod = z.object({ chat: UsageTotals, background: UsageTotals });
+export type UsagePeriod = z.infer<typeof UsagePeriod>;
+
+export const UsageReport = z.object({
+  today: UsagePeriod,
+  last7Days: UsagePeriod,
+  last30Days: UsagePeriod,
+  /** Last 30 days per model, busiest first. */
+  byModel: z.array(UsageTotals.extend({ model: z.string() })),
+});
+export type UsageReport = z.infer<typeof UsageReport>;

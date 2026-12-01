@@ -25,6 +25,9 @@ const MESSAGES: Record<LlmErrorCode, string> = {
   unknown: '调用模型时出现未知错误',
 };
 
+/** Messages of errors that mean "unreachable right now" (stored in items.last_error). */
+export const OUTAGE_MESSAGES = [MESSAGES.connection, MESSAGES.timeout, MESSAGES.server, MESSAGES.rate_limit];
+
 /** Provider-neutral model error with an actionable Chinese message. */
 export class LlmError extends Error {
   constructor(

@@ -6,6 +6,7 @@ export const qk = {
   stats: ['stats'] as const,
   facets: ['facets'] as const,
   settings: ['settings'] as const,
+  usage: ['usage'] as const,
   itemsRoot: ['items'] as const,
   items: (filters: ItemFiltersInput) => ['items', filters] as const,
   item: (id: number) => ['item', id] as const,

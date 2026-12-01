@@ -150,6 +150,21 @@ export const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      -- model usage per local day, slot and model (kept when the library is wiped: it is about money spent)
+      CREATE TABLE llm_usage (
+        day TEXT NOT NULL,
+        slot TEXT NOT NULL,
+        model TEXT NOT NULL,
+        calls INTEGER NOT NULL DEFAULT 0,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, slot, model)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: Db): number[] {

@@ -31,6 +31,7 @@ import {
   Settings,
   SettingsUpdate,
   Stats,
+  UsageReport,
   TestLlmRequest,
   TestLlmResponse,
   WipeRequest,
@@ -58,6 +59,7 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   // ---- system -------------------------------------------------------------
   api.get('/health', (c) => respond(c, Health, core.stats.health()));
   api.get('/stats', (c) => respond(c, Stats, core.stats.stats()));
+  api.get('/usage', (c) => respond(c, UsageReport, core.stats.usage()));
   api.get('/openapi.json', (c) => c.json(buildOpenApiDocument({ version: opts.version, serverUrl: `http://localhost:${opts.port}` })));
 
   api.get('/events', (c) =>

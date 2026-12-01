@@ -79,6 +79,14 @@ export class JobsRepo {
     return this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
   }
 
+  /** Makes queued jobs of these types due now (e.g. when the model is reachable again). */
+  advance(types: string[], now: number): number {
+    if (!types.length) return 0;
+    return this.db
+      .prepare(`UPDATE jobs SET run_after = ? WHERE state = 'queued' AND run_after > ? AND type IN (${placeholders(types.length)})`)
+      .run(now, now, ...types).changes;
+  }
+
   nextRunAfter(types: string[]): number | undefined {
     if (!types.length) return undefined;
     const value = this.db

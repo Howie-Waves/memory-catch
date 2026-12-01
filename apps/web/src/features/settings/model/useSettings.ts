@@ -8,6 +8,12 @@ export function useSettings() {
   return useQuery({ queryKey: qk.settings, queryFn: () => api.getSettings() });
 }
 
+/** Model usage; refreshed every minute while the settings page is open (background work keeps adding to it). */
+export function useUsage() {
+  const api = useApi();
+  return useQuery({ queryKey: qk.usage, queryFn: () => api.usage(), refetchInterval: 60_000 });
+}
+
 export function useUpdateSettings() {
   const api = useApi();
   const client = useQueryClient();

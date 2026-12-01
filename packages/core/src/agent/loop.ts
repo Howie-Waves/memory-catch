@@ -6,6 +6,7 @@ import { AGENT_TOOL_SPECS, type AgentTool, type ToolRuntime } from './tools';
 
 export type AgentEvent =
   | { type: 'text_delta'; delta: string }
+  | { type: 'narration'; text: string }
   | { type: 'tool_start'; id: string; name: string; label: string }
   | { type: 'tool_end'; id: string; ok: boolean; summary: string };
 
@@ -31,6 +32,8 @@ export interface AgentTurnResult {
 }
 
 const MAX_TOOL_RESULT_CHARS = 16_000;
+/** Tools that only look things up: text written right before them narrates the search, not the answer. */
+const LOOKUP_TOOLS = new Set(['search_memories', 'list_memories', 'get_memory', 'list_sessions', 'get_library_overview']);
 const STEP_LIMIT_NOTE = '（工具调用次数已达上限，请根据已有信息直接回答用户。）';
 
 /**
@@ -87,6 +90,12 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentTurnRes
     const calls = result.message.toolCalls ?? [];
     if (!calls.length || finalStep) break;
     if (result.stopReason === 'max_tokens') throw new LlmError('bad_request', '模型输出被截断，工具参数不完整');
+    if (stepText.trim() && calls.every((call) => LOOKUP_TOOLS.has(call.name))) {
+      // "找到了，我再看看细节：" belongs with the lookups, not in the answer
+      text = text.slice(0, text.length - stepText.length).trimEnd();
+      trace.push({ id: `note-${step}`, name: 'note', label: stepText.trim(), ok: true, summary: null });
+      opts.onEvent({ type: 'narration', text: stepText });
+    }
 
     const results = await Promise.all(calls.map((call) => executeTool(call, toolsByName, opts, trace)));
     const toolMessage: LlmMessage = { role: 'tool_results', results };
@@ -94,6 +103,14 @@ export async function runAgentTurn(opts: AgentTurnOptions): Promise<AgentTurnRes
     added.push(toolMessage);
   }
 
+  // a turn that only narrated (e.g. it ran out of steps) still needs an answer to show
+  if (!text.trim()) {
+    const notes = trace.filter((entry) => entry.name === 'note');
+    if (notes.length) {
+      text = notes.map((note) => note.label).join('\n\n');
+      trace.splice(0, trace.length, ...trace.filter((entry) => entry.name !== 'note'));
+    }
+  }
   return { text: text.trim(), added, toolTrace: trace, usage };
 }
 

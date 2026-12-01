@@ -106,6 +106,12 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
     }
     case 'text_delta':
       return updateLastAssistant(state, (m) => ({ ...m, text: m.text + event.delta }));
+    case 'narration':
+      return updateLastAssistant(state, (m) => ({
+        ...m,
+        text: m.text.endsWith(event.text) ? m.text.slice(0, m.text.length - event.text.length).trimEnd() : m.text,
+        toolTrace: [...m.toolTrace, { id: `note-${m.toolTrace.length}`, name: 'note', label: event.text.trim(), ok: true, summary: null }],
+      }));
     case 'tool_start':
       return updateLastAssistant(state, (m) => ({
         ...m,

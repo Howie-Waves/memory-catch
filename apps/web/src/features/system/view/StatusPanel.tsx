@@ -33,8 +33,16 @@ export function StatusPanel() {
       />
       <Row
         label={t('status.model')}
-        value={llm?.fake ? t('status.demo') : llm?.configured ? (llm.model ?? t('status.configured')) : t('status.notConfigured')}
-        tone={llm?.configured ? 'ok' : 'warn'}
+        value={
+          llm?.fake
+            ? t('status.demo')
+            : !llm?.configured
+              ? t('status.notConfigured')
+              : llm.reachable
+                ? (llm.model ?? t('status.configured'))
+                : t('status.unreachable')
+        }
+        tone={llm?.configured ? (llm.reachable ? 'ok' : 'off') : 'warn'}
         to="/settings"
       />
     </div>

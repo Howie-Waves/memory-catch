@@ -18,19 +18,26 @@ function ToolTrace({ message }: { message: UIMessage }) {
   if (!message.toolTrace.length) return null;
   return (
     <ul className="mb-2 space-y-0.5 text-xs text-muted">
-      {message.toolTrace.map((entry) => (
-        <li key={entry.id} className="flex items-center gap-1.5">
-          {entry.ok === null ? (
-            <Loader2 size={12} className="animate-spin text-accent" />
-          ) : entry.ok ? (
-            <Check size={12} className="text-success" />
-          ) : (
-            <X size={12} className="text-warning" />
-          )}
-          <span>{entry.label}</span>
-          {entry.summary && <span className="text-subtle">· {entry.summary}</span>}
-        </li>
-      ))}
+      {message.toolTrace.map((entry) =>
+        entry.name === 'note' ? (
+          // the assistant's own narration between lookups ("找到了，我再看看细节")
+          <li key={entry.id} className="py-0.5 whitespace-pre-wrap italic">
+            {entry.label}
+          </li>
+        ) : (
+          <li key={entry.id} className="flex items-center gap-1.5">
+            {entry.ok === null ? (
+              <Loader2 size={12} className="animate-spin text-accent" />
+            ) : entry.ok ? (
+              <Check size={12} className="text-success" />
+            ) : (
+              <X size={12} className="text-warning" />
+            )}
+            <span>{entry.label}</span>
+            {entry.summary && <span className="text-subtle">· {entry.summary}</span>}
+          </li>
+        ),
+      )}
     </ul>
   );
 }

@@ -94,6 +94,26 @@ describe('chatReducer', () => {
     expect(state.messages[1]!.actions[0]!.state).toBe('done');
   });
 
+  it('moves lookup narration from the answer into the trace', () => {
+    const events: ChatEvent[] = [
+      { type: 'start', conversationId: 'c1', userMessageId: 'u1', assistantMessageId: 'a1' },
+      { type: 'text_delta', delta: '找到了，' },
+      { type: 'text_delta', delta: '我再看看细节：' },
+      { type: 'narration', text: '找到了，我再看看细节：' },
+      { type: 'tool_start', id: 't1', name: 'get_memory', label: '查看 [#1]' },
+      { type: 'tool_end', id: 't1', ok: true, summary: 'NSA' },
+      { type: 'text_delta', delta: '核心思路是 [#1]' },
+    ];
+    let state = chatReducer(initialChatState, { type: 'send', text: '稀疏注意力', localId: 'l1', createdAt: 'x' });
+    for (const event of events) state = chatReducer(state, { type: 'event', event });
+    const assistant = state.messages[1]!;
+    expect(assistant.text).toBe('核心思路是 [#1]');
+    expect(assistant.toolTrace.map((t) => [t.name, t.label])).toEqual([
+      ['note', '找到了，我再看看细节：'],
+      ['get_memory', '查看 [#1]'],
+    ]);
+  });
+
   it('marks errors and aborts on the pending assistant message', () => {
     let state = chatReducer(initialChatState, { type: 'send', text: 'hi', localId: 'l', createdAt: 'x' });
     state = chatReducer(state, { type: 'event', event: { type: 'error', code: 'llm_error', message: 'boom' } });

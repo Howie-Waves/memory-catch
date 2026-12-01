@@ -31,7 +31,7 @@ import {
   TestLlmRequest,
   TestLlmResponse,
 } from './settings';
-import { Health, Stats } from './stats';
+import { Health, Stats, UsageReport } from './stats';
 import { ServerEvent } from './events';
 import { ExportDocument, WipeRequest } from './data';
 
@@ -63,6 +63,7 @@ export const ROUTES = [
   // system
   { id: 'getHealth', method: 'GET', path: '/health', summary: '服务探活与能力', tag: 'system', response: Health },
   { id: 'getStats', method: 'GET', path: '/stats', summary: '本地统计与任务队列状态', tag: 'system', response: Stats },
+  { id: 'getUsage', method: 'GET', path: '/usage', summary: '模型用量：调用次数与 tokens（今天、近 7 天、近 30 天）', tag: 'system', response: UsageReport },
   { id: 'streamEvents', method: 'GET', path: '/events', summary: '全局实时事件（SSE）', tag: 'system', sse: ServerEvent },
   { id: 'getOpenApi', method: 'GET', path: '/openapi.json', summary: 'OpenAPI 文档', tag: 'system' },
 

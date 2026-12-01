@@ -19,6 +19,10 @@ import { isCapturableUrl, normalizeUrl } from '../url/normalize';
 
 /** Delay before the server downloads a PDF itself, giving the extension time to upload its copy. */
 export const PDF_UPLOAD_GRACE_MS = 90_000;
+/** A paper saved from its landing page (abstract only) gets its PDF's full text after this delay. */
+export const PAPER_FULLTEXT_DELAY_MS = 20_000;
+/** Landing pages shorter than this many words are treated as "abstract only". */
+const ABSTRACT_ONLY_WORDS = 1500;
 const MAX_FAVICON_CHARS = 20_000;
 
 interface PreparedContent {
@@ -130,7 +134,8 @@ export class CaptureService {
       index,
       itemId,
       status: existing ? 'updated' : 'created',
-      needsPdfUpload: prepared.needsPdf && !row.text_hash,
+      // also when the item so far only has a landing page's text: the PDF is the full paper
+      needsPdfUpload: prepared.needsPdf && (!row.text_hash || row.content_source !== 'pdf'),
     };
   }
 
@@ -212,6 +217,7 @@ export class CaptureService {
     repos.captures.insertIfAbsent(id, sessionId, now, tab.tabMeta);
     repos.items.syncFts(id);
     this.scheduleFor(id, prepared, true);
+    this.scheduleFullPaper(id);
     return id;
   }
 
@@ -224,7 +230,10 @@ export class CaptureService {
   ): number {
     const { repos } = this.ctx;
     const id = existing.id;
-    const patch: ItemPatch = { url: tab.url, updated_at: now };
+    const patch: ItemPatch = { updated_at: now };
+    // a paper's landing page is a better link than its PDF: keep it when the PDF joins the item later
+    const pdfJoinsPage = prepared.source === 'pdf' && Boolean(existing.text_hash) && existing.content_source !== 'pdf';
+    if (!pdfJoinsPage) patch.url = tab.url;
     const newTitle = cleanTitle(tab.title || prepared.title || '', prepared.meta.siteName);
     if (newTitle && isPlaceholderTitle(existing.title, existing.url)) patch.title = newTitle;
     const favicon = cleanFavicon(tab.favIconUrl);
@@ -234,8 +243,14 @@ export class CaptureService {
       patch.note = existing.note ? `${existing.note}\n${tab.note.trim()}` : tab.note.trim();
     }
 
+    // the landing page must not replace the full text of the paper's PDF
+    const keepPdfText =
+      existing.content_source === 'pdf' && prepared.source !== 'pdf' && prepared.text !== null && existing.word_count > wordCount(prepared.text) * 1.5;
     let textChanged = false;
-    if (prepared.text && prepared.textHash !== existing.text_hash) {
+    if (keepPdfText) {
+      patch.meta = JSON.stringify(mergeMeta(prepared.meta, parseJson<ItemMeta>(existing.meta, {})));
+      if (!existing.lang && prepared.lang) patch.lang = prepared.lang;
+    } else if (prepared.text && prepared.textHash !== existing.text_hash) {
       textChanged = true;
       Object.assign(patch, {
         text: prepared.text,
@@ -269,7 +284,19 @@ export class CaptureService {
 
     if (textChanged) this.scheduleFor(id, prepared, true);
     else if (!existing.text_hash && (prepared.needsPdf || prepared.needsFetch)) this.scheduleFor(id, prepared, false);
+    // the extension normally uploads the PDF; if it can't, the server fetches it
+    if (pdfJoinsPage) this.ctx.scheduler.schedule('extract', { itemId: id, payload: { mode: 'pdf_fulltext', url: tab.url }, delayMs: PDF_UPLOAD_GRACE_MS });
+    else this.scheduleFullPaper(id);
     return id;
+  }
+
+  /** Papers saved from their landing page get the full text of the PDF the page links to. */
+  private scheduleFullPaper(itemId: number): void {
+    const row = this.ctx.repos.items.getSummaryRow(itemId);
+    if (!row || row.kind !== 'paper' || row.content_source === 'pdf' || !row.text_hash || row.word_count >= ABSTRACT_ONLY_WORDS) return;
+    const pdfUrl = parseJson<ItemMeta>(row.meta, {}).pdfUrl;
+    if (!pdfUrl || !/^https?:\/\//.test(pdfUrl)) return;
+    this.ctx.scheduler.schedule('extract', { itemId, payload: { mode: 'pdf_fulltext', url: pdfUrl }, delayMs: PAPER_FULLTEXT_DELAY_MS });
   }
 
   private scheduleFor(itemId: number, prepared: PreparedContent, isNewContent: boolean): void {

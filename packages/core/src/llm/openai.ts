@@ -110,7 +110,9 @@ export class OpenAiLlm implements LlmClient {
           model: this.model,
           messages: this.toParams(request.system, request.messages),
           stream: true,
-          ...(this.official ? { max_completion_tokens: limit } : { max_tokens: limit }),
+          // official OpenAI only reports usage when asked; compatible providers mostly send it anyway,
+          // and some older ones reject unknown options
+          ...(this.official ? { max_completion_tokens: limit, stream_options: { include_usage: true } } : { max_tokens: limit }),
           ...(request.tools?.length
             ? {
                 tools: request.tools.map((tool) => ({
