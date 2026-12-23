@@ -1,60 +1,36 @@
 import type { ReactNode } from 'react';
 import { render } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import type { ApiClient } from '@memory-catch/client';
-import type { ChatSurface, ItemSummary } from '@memory-catch/contract';
-import { ApiProvider } from '../shared/api/client';
-import { BridgeProvider } from '../shared/bridge/BridgeProvider';
-import { I18nProvider } from '../shared/i18n';
-import { SurfaceProvider } from '../shared/lib/surface';
-import { ToastProvider } from '../shared/ui';
+import type { ApiClient, BrowserBridge, Locale } from '@memory-catch/client';
+import type { ChatSurface } from '@memory-catch/contract';
+import { AppProviders } from '../app/AppProviders';
+import { fakeApi } from './fixtures';
 
-/** Renders a page with every provider, a fake API and an in-memory router. */
-export function renderPage(element: ReactNode, opts: { api: Partial<ApiClient>; path?: string; route?: string; surface?: ChatSurface }) {
+interface PageOptions {
+  /** Answers of the service; everything not mentioned is an empty library. */
+  api?: Partial<ApiClient>;
+  /** The address opened, and the pattern the page is shown for. Any other address shows its own path. */
+  path?: string;
+  route?: string;
+  surface?: ChatSurface;
+  bridge?: BrowserBridge | null;
+  locale?: Locale;
+}
+
+/** Renders a page with every provider, a fake API and an in-memory router (returned to read or change the address). */
+export function renderPage(element: ReactNode, opts: PageOptions = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: opts.route ?? '/', element }, { path: '*', element: <div>elsewhere</div> }], {
     initialEntries: [opts.path ?? '/'],
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <ApiProvider api={opts.api as ApiClient}>
-        <I18nProvider locale="zh-CN">
-          <ToastProvider>
-            <BridgeProvider bridge={null}>
-              <SurfaceProvider surface={opts.surface ?? 'app'}>
-                <RouterProvider router={router} />
-              </SurfaceProvider>
-            </BridgeProvider>
-          </ToastProvider>
-        </I18nProvider>
-      </ApiProvider>
-    </QueryClientProvider>,
+  const api = fakeApi(opts.api);
+  const view = render(
+    <AppProviders client={client} api={api} surface={opts.surface ?? 'app'} locale={opts.locale ?? 'zh-CN'} bridge={opts.bridge ?? null}>
+      <RouterProvider router={router} />
+    </AppProviders>,
   );
-}
-
-export function makeItem(id: number, overrides: Partial<ItemSummary> = {}): ItemSummary {
-  return {
-    id,
-    url: `https://example.com/${id}`,
-    title: `收藏 ${id}`,
-    domain: 'example.com',
-    faviconUrl: null,
-    kind: 'article',
-    summary: `第 ${id} 条的摘要`,
-    tags: ['rust'],
-    note: null,
-    status: 'active',
-    origin: 'manual',
-    lang: 'zh',
-    wordCount: 100,
-    contentSource: 'extension',
-    processing: { extract: 'done', enrich: 'done', embed: 'done', error: null },
-    firstCapturedAt: '2026-11-30T05:00:00.000Z',
-    lastCapturedAt: '2026-11-30T05:00:00.000Z',
-    captureCount: 1,
-    lastSessionId: 1,
-    openCount: 0,
-    ...overrides,
-  };
+  /** Where the user is now, e.g. "/search?q=rust". */
+  const address = () => decodeURIComponent(`${router.state.location.pathname}${router.state.location.search}`);
+  return { ...view, api, router, client, address };
 }

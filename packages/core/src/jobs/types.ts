@@ -19,10 +19,15 @@ export interface ScheduleOptions {
   payload?: Record<string, unknown>;
   delayMs?: number;
   maxAttempts?: number;
+  /** Lower runs first; defaults to the priority of the job type. */
+  priority?: number;
 }
 
+/** For work nobody is waiting for, such as reading a few thousand imported bookmarks. */
+export const LOW_PRIORITY = 80;
+
 export interface JobScheduler {
-  /** Enqueues a job (deduplicated per type+item while active). Returns the job id or null if already queued. */
+  /** Enqueues a job. Returns its id, or null when it joined the same work that was already waiting or running. */
   schedule(type: JobType, opts: ScheduleOptions): number | null;
 }
 

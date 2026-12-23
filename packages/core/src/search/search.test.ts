@@ -7,6 +7,7 @@ import { EmbeddingService } from '../embed/service';
 import { FakeEmbedder } from '../embed/fake';
 import type { Embedder } from '../embed/types';
 import { SearchService } from './search.service';
+import { queryConcepts, isUnspaced } from './concepts';
 import { buildFtsQuery } from './fts-query';
 import { makeSnippet } from './snippet';
 
@@ -64,10 +65,10 @@ describe('SearchService', () => {
     expect(await top('signature', { from: '2030-01-01' })).toEqual([]);
   });
 
-  it('excludes archived items unless asked for them', async () => {
+  it('finds archived pages too, unless they are left out on purpose', async () => {
     items.patch(ids.webhook, { status: 'archived' });
-    expect(await top('webhook signature')).not.toContain(ids.webhook);
-    expect(await top('webhook signature', { status: 'all' })).toContain(ids.webhook);
+    expect(await top('webhook signature')).toContain(ids.webhook);
+    expect(await top('webhook signature', { status: 'active' })).not.toContain(ids.webhook);
   });
 
   it('returns a snippet with highlights from the original text', async () => {
@@ -136,12 +137,35 @@ describe('session previews', () => {
 });
 
 describe('query concepts', () => {
-  it('keeps short Chinese compounds together and splits everything else', async () => {
-    const { queryConcepts } = await import('./search.service');
-    expect(queryConcepts('位置编码')).toEqual(['"位置 编码"']);
-    expect(queryConcepts('react 状态管理')).toEqual(['"react"*', '"状态 管理"']);
-    const clause = queryConcepts('它的核心思路是什么');
+  const fts = (q: string) => queryConcepts(q).map((c) => c.fts);
+
+  it('keeps short Chinese compounds together and splits everything else', () => {
+    expect(fts('react 阅读速度')).toEqual(['"react"*', '"阅读 速度"']);
+    const clause = fts('它的核心思路是什么');
     expect(clause.every((c) => !c.includes(' '))).toBe(true); // a clause, not a compound
+  });
+
+  it('knows which texts have no spaces between words', () => {
+    expect(isUnspaced('看过')).toBe(true);
+    expect(isUnspaced('rag')).toBe(false);
+    expect(isUnspaced('歌')).toBe(false);
+  });
+
+  it('looks for filler words when there is nothing else', () => {
+    expect(fts('看过')).toEqual(['"看 过"']);
+    expect(fts('how to')).toEqual(['"how to"']);
+    expect(fts('看过的 rust')).toEqual(['"rust"*']);
+    expect(fts('？！')).toEqual([]);
+  });
+
+  it('also looks for the same term in the other language', () => {
+    expect(fts('位置编码')).toEqual(['"位置 编码" OR "positional encoding" OR "position embedding"']);
+    expect(queryConcepts('sparse attention')[0]!.words).toContain('稀疏注意力');
+  });
+
+  it('puts words back together that the segmenter does not know, and drops "那首歌"', () => {
+    expect(fts('飞上海的航班')).toEqual(['"上海"', '"航 班"']);
+    expect(fts('成都那首歌')).toEqual(['"成都"']);
   });
 });
 
@@ -178,9 +202,10 @@ describe('item cards', () => {
     expect(card.embedded).toBe(1);
     expect(t.repos.chunks.forItem(ids.sparse).every((c) => c.idx >= 0)).toBe(true); // passages only
 
-    const vectors = (await embeddings.searchVectors('稀疏注意力 长上下文', { topK: 5 }))!;
+    const vectors = (await embeddings.searchVectors('稀疏注意力 长上下文', { limit: 5 }))!;
     expect(vectors[0]).toMatchObject({ itemId: ids.sparse, chunkId: card.id });
-    const [hit] = (await search.search({ q: '稀疏注意力 长上下文' })).hits;
+    // only the summary says it in these words
+    const [hit] = (await search.search({ q: '兼顾效率与精度 原生可训练' })).hits;
     expect(hit!.item.id).toBe(ids.sparse);
     expect(hit!.snippet).toContain('提出原生可训练的稀疏注意力机制'); // the summary, not the raw card
   });

@@ -16,13 +16,14 @@ const entries = [
   { in: 'src/sidepanel/sidepanel.ts', out: 'sidepanel/sidepanel', format: 'iife' },
 ];
 
+const STATIC = ['shared/theme.css', 'popup/popup.html', 'popup/popup.css', 'sidepanel/sidepanel.html', 'sidepanel/sidepanel.css'];
+
 function copyStatic() {
-  mkdirSync(join(dist, 'popup'), { recursive: true });
-  mkdirSync(join(dist, 'sidepanel'), { recursive: true });
-  for (const file of ['popup/popup.html', 'popup/popup.css', 'sidepanel/sidepanel.html', 'sidepanel/sidepanel.css']) {
+  for (const file of STATIC) {
+    mkdirSync(dirname(join(dist, file)), { recursive: true });
     cpSync(join(root, 'src', file), join(dist, file));
   }
-  cpSync(join(root, 'icons'), join(dist, 'icons'), { recursive: true });
+  for (const folder of ['icons', '_locales']) cpSync(join(root, folder), join(dist, folder), { recursive: true });
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
   manifest.version = pkg.version;
   writeFileSync(join(dist, 'manifest.json'), JSON.stringify(manifest, null, 2));
@@ -39,6 +40,7 @@ function verify() {
     ...Object.values(manifest.action.default_icon),
     ...manifest.content_scripts.flatMap((c) => c.js),
     'content/extractor.js',
+    `_locales/${manifest.default_locale}/messages.json`,
   ];
   const missing = referenced.filter((file) => !existsSync(join(dist, file)));
   if (missing.length) throw new Error(`extension build is missing: ${missing.join(', ')}`);
@@ -49,7 +51,7 @@ const options = (entry) => ({
   outfile: join(dist, `${entry.out}.js`),
   bundle: true,
   format: entry.format,
-  target: 'chrome121',
+  target: 'chrome123',
   platform: 'browser',
   sourcemap: watch ? 'inline' : false,
   minify: !watch,

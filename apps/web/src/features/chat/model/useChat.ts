@@ -1,55 +1,54 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { chatReducer, initialChatState, type ChatState } from '@memory-catch/client';
-import type { AgentAction, CatchTabsAction, OpenItemsAction, OpenTab } from '@memory-catch/contract';
+import type { SendOptions } from '@memory-catch/client';
+import type { AgentAction, CatchTabsAction, ChatFocus, OpenItemsAction, OpenTab } from '@memory-catch/contract';
 import { useApi } from '../../../shared/api/client';
 import { qk } from '../../../shared/api/queryKeys';
 import { useBridge } from '../../../shared/bridge/BridgeProvider';
 import { useSurface } from '../../../shared/lib/surface';
+import { useT } from '../../../shared/i18n';
 import { useOpenItems } from '../../open/model/useOpenItems';
+import { useChatStore } from './ChatProvider';
 
 export interface UseChatOptions {
-  /** Called when the server created a new conversation for the first message. */
-  onConversationCreated?: (id: string) => void;
+  /** What a new conversation is about: a page or a topic. */
+  focus?: ChatFocus;
+  /** The new conversation got its id. Not called when the user has moved on to something else by then. */
+  onStarted?: (id: string) => void;
 }
 
-let localCounter = 0;
-
 /**
- * Chat session state: streams turns from the API through the shared, framework-
- * agnostic chatReducer, attaches the browser's open tabs as context when the
- * extension is available, and executes the actions the assistant proposes.
+ * One conversation: its messages, sending (with the browser's open tabs as context when the extension is there)
+ * and carrying out what the assistant proposes. `undefined` is a conversation that has not been started yet.
  */
-export function useChat(conversationId: string | undefined, opts: UseChatOptions = {}) {
+export function useChat(conversationId: string | undefined, { focus, onStarted }: UseChatOptions = {}) {
   const api = useApi();
   const client = useQueryClient();
+  const store = useChatStore();
   const surface = useSurface();
+  const t = useT();
   const { bridge, available, checked } = useBridge();
   const openItems = useOpenItems();
-  const [state, dispatch] = useReducer(chatReducer, initialChatState);
-  const stateRef = useRef<ChatState>(state);
-  stateRef.current = state;
-  const abortRef = useRef<AbortController | null>(null);
-  const callbacks = useRef(opts);
-  callbacks.current = opts;
+  const id = conversationId ?? null;
+  const state = useSyncExternalStore(store.subscribe, () => store.state(id));
 
-  const needsLoad = Boolean(conversationId) && conversationId !== state.conversationId;
-  const conversation = useQuery({
+  const stored = useQuery({
     queryKey: qk.conversation(conversationId ?? ''),
     queryFn: () => api.getConversation(conversationId!),
-    enabled: needsLoad,
+    enabled: Boolean(conversationId) && !state.streaming,
     retry: false,
   });
-
   useEffect(() => {
-    if (conversation.data && conversation.data.id === conversationId) dispatch({ type: 'load', conversation: conversation.data });
-  }, [conversation.data, conversationId]);
+    if (stored.data) store.load(stored.data);
+  }, [stored.data, store]);
 
+  const started = useRef<((id: string) => void) | undefined>(undefined);
   useEffect(() => {
-    if (!conversationId && stateRef.current.conversationId && !stateRef.current.streaming) dispatch({ type: 'reset' });
-  }, [conversationId]);
-
-  useEffect(() => () => abortRef.current?.abort(), []);
+    started.current = conversationId ? undefined : onStarted;
+    return () => {
+      started.current = undefined;
+    };
+  });
 
   const readOpenTabs = useCallback(async (): Promise<OpenTab[] | undefined> => {
     if (!bridge || !available) return undefined;
@@ -60,117 +59,70 @@ export function useChat(conversationId: string | undefined, opts: UseChatOptions
     }
   }, [bridge, available]);
 
-  const send = useCallback(
-    async (text: string) => {
-      const message = text.trim();
-      if (!message || stateRef.current.streaming) return;
-      const controller = new AbortController();
-      abortRef.current = controller;
-      dispatch({ type: 'send', text: message, localId: `local-${++localCounter}`, createdAt: new Date().toISOString() });
-      const openTabs = await readOpenTabs();
-      const existing = stateRef.current.conversationId;
-      try {
-        const stream = api.chat(
-          {
-            conversationId: existing ?? undefined,
-            message,
-            context: {
-              surface,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              openTabs,
-              ...(checked ? { extension: available ? ('connected' as const) : ('missing' as const) } : {}),
-            },
-          },
-          { signal: controller.signal },
-        );
-        for await (const event of stream) {
-          dispatch({ type: 'event', event });
-          if (event.type === 'start' && !existing) callbacks.current.onConversationCreated?.(event.conversationId);
-        }
-        if (stateRef.current.streaming) dispatch({ type: 'abort' });
-      } catch (error) {
-        if (controller.signal.aborted) dispatch({ type: 'abort' });
-        else {
-          dispatch({ type: 'event', event: { type: 'error', code: 'network', message: error instanceof Error ? error.message : String(error) } });
-          dispatch({ type: 'abort' });
-        }
-      } finally {
-        abortRef.current = null;
-        void client.invalidateQueries({ queryKey: qk.conversations });
-      }
-    },
-    [api, client, readOpenTabs, surface, available, checked],
+  const about = focus && `${focus.type}:${focus.id}`;
+  const options = useCallback(
+    (): SendOptions => ({
+      context: async () => ({
+        surface,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        openTabs: await readOpenTabs(),
+        ...(checked ? { extension: available ? ('connected' as const) : ('missing' as const) } : {}),
+        ...(focus ? { focus } : {}),
+      }),
+      onStarted: (created) => started.current?.(created),
+    }),
+    // `about` stands for `focus`, whose object is a new one on every render
+    [surface, readOpenTabs, available, checked, about],
   );
-
-  const stop = useCallback(() => {
-    abortRef.current?.abort();
-    dispatch({ type: 'abort' });
-  }, []);
+  const send = useCallback((text: string) => store.send(id, text, options()), [store, id, options]);
+  const retry = useCallback(() => (id ? store.retry(id, options()) : Promise.resolve()), [store, id, options]);
+  const stop = useCallback(() => store.stop(id), [store, id]);
 
   const report = useCallback(
     async (action: AgentAction, outcome: 'done' | 'dismissed', result?: string) => {
-      const id = stateRef.current.conversationId;
-      const updated = { ...action, state: outcome, ...(result ? { result } : {}) } as AgentAction;
-      dispatch({ type: 'action_updated', action: updated });
-      if (id) await api.reportAction(id, action.id, { state: outcome, result }).catch(() => undefined);
+      if (!id) return;
+      store.updateAction(id, { ...action, state: outcome, ...(result ? { result } : {}) });
+      await api.reportAction(id, action.id, { state: outcome, result }).catch(() => undefined);
     },
-    [api],
+    [api, store, id],
   );
-
   const runOpenAction = useCallback(
     async (action: OpenItemsAction): Promise<number> => {
-      const known = new Map(stateRef.current.messages.flatMap((m) => m.citations).map((c) => [c.id, c.url]));
+      const known = new Map(store.state(id).messages.flatMap((m) => m.citations).map((c) => [c.id, c.url]));
       const targets = [
-        ...(await Promise.all(action.itemIds.map(async (id) => ({ id, url: known.get(id) ?? (await api.getItem(id)).url })))),
+        ...(await Promise.all(action.itemIds.map(async (itemId) => ({ id: itemId, url: known.get(itemId) ?? (await api.getItem(itemId)).url })))),
         ...(action.pages ?? []).map((page) => ({ url: page.url })),
       ];
       const opened = await openItems(targets, { groupTitle: action.groupTitle });
-      await report(action, 'done', `已打开 ${opened} 个页面`);
+      await report(action, 'done', t('item.openedN', { n: opened }));
       return opened;
     },
-    [api, openItems, report],
+    [api, store, id, openItems, report, t],
   );
-
   const runCatchAction = useCallback(
     async (action: CatchTabsAction, tabIds: number[], close: boolean): Promise<number> => {
-      if (!bridge || !available) throw new Error('extension unavailable');
+      if (!bridge || !available) throw new Error(t('chat.needsExtension'));
       const result = await bridge.call('catchTabs', { tabIds, close, source: 'agent', sessionName: action.sessionName });
-      await report(action, 'done', `已收纳 ${result.captured} 个标签页${result.queued ? '（暂存在扩展中，稍后同步）' : ''}`);
+      await report(action, 'done', result.queued ? t('capture.queued') : t('capture.done', { n: result.captured }));
       void client.invalidateQueries({ queryKey: qk.sessionsRoot });
       return result.captured;
     },
-    [bridge, available, report, client],
+    [bridge, available, report, client, t],
   );
-
   const dismissAction = useCallback((action: AgentAction) => report(action, 'dismissed'), [report]);
 
   return {
     state,
     send,
+    retry,
     stop,
     runOpenAction,
     runCatchAction,
     dismissAction,
-    loading: needsLoad && conversation.isLoading,
-    loadError: conversation.error,
+    loading: Boolean(conversationId) && !state.messages.length && stored.isLoading,
+    missing: stored.isError && !state.messages.length,
     canUseTabs: available,
   };
 }
 
-export function useConversations() {
-  const api = useApi();
-  return useQuery({ queryKey: qk.conversations, queryFn: () => api.listConversations() });
-}
-
-export function useDeleteConversation() {
-  const api = useApi();
-  const client = useQueryClient();
-  return useCallback(
-    async (id: string) => {
-      await api.deleteConversation(id);
-      client.removeQueries({ queryKey: qk.conversation(id) });
-      await client.invalidateQueries({ queryKey: qk.conversations });
-    },
-    [api, client],
-  );
-}
+export type Chat = ReturnType<typeof useChat>;

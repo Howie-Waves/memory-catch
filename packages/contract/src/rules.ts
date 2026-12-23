@@ -33,7 +33,7 @@ export function isSearchResultsPage(url: URL): boolean {
   return SEARCH_PAGES.some((rule) => rule.host.test(url.hostname) && rule.path.test(url.pathname) && (!rule.param || url.searchParams.has(rule.param)));
 }
 
-/** Normalises what a user types into the exclusion list: "https://Mail.Google.com/x" → "mail.google.com". */
+/** Normalises what a user types into the exclusion list: "https://Mail.Google.com/x" → "mail.google.com", "www.bank.com" → "bank.com". */
 export function normalizeDomain(input: string): string {
   return input
     .trim()
@@ -41,6 +41,7 @@ export function normalizeDomain(input: string): string {
     .replace(/^[a-z]+:\/\//, '')
     .replace(/[/?#].*$/, '')
     .replace(/^\*?\./, '')
+    .replace(/^www\./, '')
     .replace(/:\d+$/, '');
 }
 

@@ -5,14 +5,16 @@ import { badRequest } from '@memory-catch/core';
 /** Validate responses against the contract outside production, so contract drift fails tests loudly. */
 const VALIDATE_RESPONSES = process.env.NODE_ENV !== 'production';
 
-export async function jsonBody<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
-  let raw: unknown;
+export async function rawJson(c: Context): Promise<unknown> {
   try {
-    raw = await c.req.json();
+    return await c.req.json();
   } catch {
     throw badRequest('请求体不是合法的 JSON');
   }
-  return schema.parse(raw);
+}
+
+export async function jsonBody<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
+  return schema.parse(await rawJson(c));
 }
 
 /** Query params; repeated keys become arrays. */

@@ -1,10 +1,10 @@
 import type { ItemSummary } from '@memory-catch/contract';
 import { placeholders, type Db } from '../db/database';
 import { segmentForIndex } from '../text/segment';
-import { itemFilterSql, whereSql, type ItemFilterSpec } from './filters';
+import { itemFilterSql, whereSql, type ItemFilterSpec, containsPattern } from './filters';
 import { parseJson, summaryColumns, toSummary, type ItemRow, type ItemSummaryRow } from './rows';
 
-export type NewItemRow = Omit<ItemRow, 'id'>;
+export type NewItemRow = Omit<ItemRow, 'id' | 'snoozed_until'>;
 export type ItemPatch = Partial<Omit<ItemRow, 'id'>>;
 
 const UPDATABLE = new Set<keyof ItemRow>([
@@ -20,6 +20,7 @@ const UPDATABLE = new Set<keyof ItemRow>([
   'lang',
   'meta',
   'text',
+  'text_format',
   'text_hash',
   'text_truncated',
   'word_count',
@@ -38,8 +39,12 @@ const UPDATABLE = new Set<keyof ItemRow>([
   'last_session_id',
   'open_count',
   'last_opened_at',
+  'snoozed_until',
   'updated_at',
 ]);
+
+/** Setting that remembers the highest number of a deleted page. */
+const HIGHEST_ID = 'items.highestId';
 
 export interface ListCursor {
   lastCapturedAt: number;
@@ -83,10 +88,17 @@ export class ItemsRepo {
 
   insert(values: NewItemRow): number {
     const columns = Object.keys(values);
-    const result = this.db
-      .prepare(`INSERT INTO items (${columns.join(', ')}) VALUES (${placeholders(columns.length)})`)
-      .run(...columns.map((c) => values[c as keyof NewItemRow]));
-    return Number(result.lastInsertRowid);
+    // numbers are never given out twice: conversations cite pages by number, also pages deleted since
+    const next = this.db
+      .prepare(
+        `SELECT MAX(COALESCE((SELECT MAX(id) FROM items), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = '${HIGHEST_ID}'), 0)) + 1`,
+      )
+      .pluck()
+      .get() as number;
+    this.db
+      .prepare(`INSERT INTO items (id, ${columns.join(', ')}) VALUES (${placeholders(columns.length + 1)})`)
+      .run(next, ...columns.map((c) => values[c as keyof NewItemRow]));
+    return next;
   }
 
   update(id: number, patch: ItemPatch): void {
@@ -98,7 +110,14 @@ export class ItemsRepo {
   }
 
   delete(id: number): boolean {
-    return this.db.prepare('DELETE FROM items WHERE id = ?').run(id).changes > 0;
+    if (!this.db.prepare('DELETE FROM items WHERE id = ?').run(id).changes) return false;
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value) VALUES ('${HIGHEST_ID}', ?)
+         ON CONFLICT(key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))`,
+      )
+      .run(String(id));
+    return true;
   }
 
   // ---- tags -------------------------------------------------------------
@@ -202,6 +221,16 @@ export class ItemsRepo {
     return this.db.prepare(`SELECT i.id FROM items i ${whereSql(fragment)}`).pluck().all(...fragment.params) as number[];
   }
 
+  /** Items whose title contains exactly this text, latest first. */
+  titled(text: string, limit: number): number[] {
+    return this.db.prepare("SELECT id FROM items WHERE title LIKE ? ESCAPE '\\' ORDER BY last_captured_at DESC LIMIT ?").pluck().all(containsPattern(text), limit) as number[];
+  }
+
+  kinds(ids: number[]): { id: number; kind: string | null }[] {
+    if (!ids.length) return [];
+    return this.db.prepare(`SELECT id, kind FROM items WHERE id IN (${placeholders(ids.length)})`).all(...ids) as { id: number; kind: string | null }[];
+  }
+
   count(filter: ItemFilterSpec): number {
     const fragment = itemFilterSql(filter);
     return this.db.prepare(`SELECT COUNT(*) FROM items i ${whereSql(fragment)}`).pluck().get(...fragment.params) as number;
@@ -261,6 +290,63 @@ export class ItemsRepo {
       )
       .get() as { total: number; active: number; archived: number };
     return row;
+  }
+
+  /** The topic a page was sorted into. */
+  topicOf(id: number): { id: number; name: string } | null {
+    const row = this.db.prepare('SELECT t.id, t.name FROM item_topics it JOIN topics t ON t.id = it.topic_id WHERE it.item_id = ?').get(id) as
+      | { id: number; name: string }
+      | undefined;
+    return row ?? null;
+  }
+
+  /** Active pages, the most recently captured first. */
+  recency(): number[] {
+    return this.db.prepare("SELECT id FROM items WHERE status = 'active' ORDER BY last_captured_at DESC, id DESC").pluck().all() as number[];
+  }
+
+  recentIds(since: number, limit: number): number[] {
+    return this.db
+      .prepare("SELECT id FROM items WHERE status = 'active' AND last_captured_at >= ? ORDER BY last_captured_at DESC, id DESC LIMIT ?")
+      .pluck()
+      .all(since, limit) as number[];
+  }
+
+  /** Titles and keywords of all active pages, for naming topics. */
+  labelSources(): Pick<ItemRow, 'id' | 'title' | 'keywords'>[] {
+    return this.db.prepare("SELECT id, title, keywords FROM items WHERE status = 'active'").all() as Pick<ItemRow, 'id' | 'title' | 'keywords'>[];
+  }
+
+  allTags(): Map<number, string[]> {
+    const map = new Map<number, string[]>();
+    for (const row of this.db.prepare('SELECT item_id, tag FROM item_tags ORDER BY rowid').all() as { item_id: number; tag: string }[]) {
+      const tags = map.get(row.item_id);
+      if (tags) tags.push(row.tag);
+      else map.set(row.item_id, [row.tag]);
+    }
+    return map;
+  }
+
+  /** Active pages saved long ago and not opened since, that the user has not put off. */
+  forgotten(opts: { savedBefore: number; openedBefore: number; now: number }): Pick<ItemRow, 'id' | 'origin'>[] {
+    return this.db
+      .prepare(
+        `SELECT id, origin FROM items WHERE status = 'active' AND last_captured_at < ?
+         AND (last_opened_at IS NULL OR last_opened_at < ?) AND (snoozed_until IS NULL OR snoozed_until <= ?)`,
+      )
+      .all(opts.savedBefore, opts.openedBefore, opts.now) as Pick<ItemRow, 'id' | 'origin'>[];
+  }
+
+  /** Active pages that share at least two tags with this one (or its only tag), the most first. */
+  sharingTags(id: number, limit: number): { id: number; shared: number; total: number }[] {
+    return this.db
+      .prepare(
+        `SELECT i.id, COUNT(*) AS shared, (SELECT COUNT(*) FROM item_tags WHERE item_id = ?) AS total
+         FROM item_tags mine JOIN item_tags theirs ON theirs.tag = mine.tag AND theirs.item_id != mine.item_id
+         JOIN items i ON i.id = theirs.item_id AND i.status = 'active'
+         WHERE mine.item_id = ? GROUP BY i.id HAVING shared >= MIN(2, total) ORDER BY shared DESC, i.last_captured_at DESC LIMIT ?`,
+      )
+      .all(id, id, limit) as { id: number; shared: number; total: number }[];
   }
 
   sumOpens(): number {

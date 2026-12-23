@@ -18,12 +18,10 @@ export function useCatchTabs() {
   const { bridge } = useBridge();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (params: Pick<CatchTabsParams, 'tabIds' | 'close'> & { sessionName?: string }) =>
-      bridge!.call('catchTabs', { ...params, source: 'selection' }),
+    mutationFn: (params: Pick<CatchTabsParams, 'tabIds' | 'close'> & { sessionName?: string; source?: CatchTabsParams['source'] }) =>
+      bridge!.call('catchTabs', { source: 'selection', ...params }),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['openTabs'] });
-      void client.invalidateQueries({ queryKey: qk.sessionsRoot });
-      void client.invalidateQueries({ queryKey: qk.stats });
+      for (const key of [['openTabs'], ['activeTab'], qk.sessionsRoot, qk.itemsRoot, qk.stats, qk.pageContextRoot]) void client.invalidateQueries({ queryKey: key });
     },
   });
 }

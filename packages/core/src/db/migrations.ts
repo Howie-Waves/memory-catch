@@ -188,7 +188,62 @@ export const MIGRATIONS: Migration[] = [
       END;
     `,
   },
+  {
+    version: 4,
+    sql: `
+      -- asked for again while it was running: run once more afterwards
+      ALTER TABLE jobs ADD COLUMN rerun INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX jobs_finished ON jobs(state, updated_at);
+
+      -- 'markdown': the text keeps its headings, lists, tables and code
+      ALTER TABLE items ADD COLUMN text_format TEXT NOT NULL DEFAULT 'plain';
+
+      -- "not now": do not bring this page up again before this moment
+      ALTER TABLE items ADD COLUMN snoozed_until INTEGER;
+
+      -- groups of pages about the same thing, found automatically
+      CREATE TABLE topics (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        name_source TEXT NOT NULL DEFAULT 'auto',
+        keywords TEXT NOT NULL DEFAULT '[]',
+        -- the pages it had when it got its name: a very different group deserves a new one
+        named_for TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE item_topics (
+        item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+        topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+        score REAL NOT NULL DEFAULT 0
+      );
+      CREATE INDEX item_topics_topic ON item_topics(topic_id);
+
+      -- what a conversation is about when it was started from a page or a topic
+      ALTER TABLE conversations ADD COLUMN focus TEXT;
+
+      -- browser extensions the user allowed or blocked (only a hash of each extension's secret is kept)
+      CREATE TABLE extensions (
+        id TEXT PRIMARY KEY,
+        secret_hash TEXT NOT NULL,
+        browser TEXT,
+        allowed INTEGER NOT NULL,
+        since INTEGER NOT NULL,
+        last_seen_at INTEGER
+      );
+
+      CREATE INDEX history_domain ON history(domain);
+    `,
+  },
 ];
+
+export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;
+
+/** Highest migration applied to a database; 0 for a new one. */
+export function schemaVersion(db: Db): number {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get();
+  return exists ? ((db.prepare('SELECT MAX(version) FROM schema_migrations').pluck().get() as number | null) ?? 0) : 0;
+}
 
 export function migrate(db: Db): number[] {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)');

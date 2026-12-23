@@ -1,5 +1,6 @@
 import type { Db } from '../db/database';
 import { segmentForIndex } from '../text/segment';
+import { containsPattern, domainSql } from './filters';
 
 export interface HistoryRow {
   id: number;
@@ -9,6 +10,8 @@ export interface HistoryRow {
   domain: string;
   last_visit_at: number;
   visit_count: number;
+  /** The saved copy of the page, when there is one. */
+  item_id: number | null;
 }
 
 export interface HistoryUpsert {
@@ -18,6 +21,19 @@ export interface HistoryUpsert {
   domain: string;
   lastVisitAt: number;
   visitCount: number;
+}
+
+export interface HistoryFilter {
+  from?: number;
+  to?: number;
+  domains?: string[];
+  /** Only pages that are not in the library. */
+  unsaved?: boolean;
+}
+
+export interface HistoryCursor {
+  lastVisitAt: number;
+  id: number;
 }
 
 /** Words of a URL for full-text search: host parts and decoded path segments ("trpl-zh-cn/ch17" → "trpl zh cn ch17"). */
@@ -30,6 +46,20 @@ function urlWords(url: string): string {
   }
   return decoded.replace(/^[a-z]+:\/\//i, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
+
+function filterSql(filter: HistoryFilter): { sql: string; params: unknown[] } {
+  const clauses = ['h.last_visit_at >= ?', 'h.last_visit_at <= ?'];
+  const params: unknown[] = [filter.from ?? 0, filter.to ?? Number.MAX_SAFE_INTEGER];
+  if (filter.domains?.length) {
+    const site = domainSql(filter.domains, 'h.domain');
+    clauses.push(site.clauses[0]!);
+    params.push(...site.params);
+  }
+  if (filter.unsaved) clauses.push('i.id IS NULL');
+  return { sql: clauses.join(' AND '), params };
+}
+
+const FROM = 'FROM history h LEFT JOIN items i ON i.url_key = h.url_key';
 
 /** Mirror of the browser history: one row per page, newest visit and visit count kept. */
 export class HistoryRepo {
@@ -62,34 +92,64 @@ export class HistoryRepo {
     this.db.prepare('INSERT INTO history_fts (rowid, title, url) VALUES (?, ?, ?)').run(id, segmentForIndex(title), segmentForIndex(urlWords(url)));
   }
 
-  /** Full-text matches (titles weigh more than links), newest first among equals. */
-  search(ftsQuery: string, opts: { from?: number; to?: number; limit: number }): HistoryRow[] {
+  /** Ids of all pages matching an FTS expression. */
+  matching(fts: string): Set<number> {
     try {
-      return this.db
-        .prepare(
-          `SELECT h.* FROM history_fts f JOIN history h ON h.id = f.rowid
-           WHERE history_fts MATCH ? AND h.last_visit_at >= ? AND h.last_visit_at <= ?
-           ORDER BY bm25(history_fts, 4.0, 1.0), h.last_visit_at DESC LIMIT ?`,
-        )
-        .all(ftsQuery, opts.from ?? 0, opts.to ?? Number.MAX_SAFE_INTEGER, opts.limit) as HistoryRow[];
+      return new Set(this.db.prepare('SELECT rowid FROM history_fts WHERE history_fts MATCH ?').pluck().all(fts) as number[]);
     } catch {
-      return []; // unusual query syntax: no matches rather than an error
+      return new Set(); // unusual query syntax: no matches rather than an error
     }
   }
 
-  recent(opts: { from?: number; to?: number; limit: number }): HistoryRow[] {
+  /** Full-text matches, best first (titles weigh more than links). */
+  search(fts: string, filter: HistoryFilter, limit: number): HistoryRow[] {
+    const where = filterSql(filter);
+    try {
+      return this.db
+        .prepare(
+          `SELECT h.*, i.id AS item_id FROM history_fts f JOIN history h ON h.id = f.rowid LEFT JOIN items i ON i.url_key = h.url_key
+           WHERE history_fts MATCH ? AND ${where.sql} ORDER BY bm25(history_fts, 4.0, 1.0), h.last_visit_at DESC LIMIT ?`,
+        )
+        .all(fts, ...where.params, limit) as HistoryRow[];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Pages whose title contains exactly this text, latest visits first. */
+  titled(text: string, filter: HistoryFilter, limit: number): HistoryRow[] {
+    const where = filterSql(filter);
     return this.db
-      .prepare('SELECT * FROM history WHERE last_visit_at >= ? AND last_visit_at <= ? ORDER BY last_visit_at DESC LIMIT ?')
-      .all(opts.from ?? 0, opts.to ?? Number.MAX_SAFE_INTEGER, opts.limit) as HistoryRow[];
+      .prepare(`SELECT h.*, i.id AS item_id ${FROM} WHERE h.title LIKE ? ESCAPE '\\' AND ${where.sql} ORDER BY h.last_visit_at DESC LIMIT ?`)
+      .all(containsPattern(text), ...where.params, limit) as HistoryRow[];
+  }
+
+  /** Newest visits first. */
+  list(filter: HistoryFilter, cursor: HistoryCursor | undefined, limit: number): HistoryRow[] {
+    const where = filterSql(filter);
+    const after = cursor ? ' AND (h.last_visit_at < ? OR (h.last_visit_at = ? AND h.id < ?))' : '';
+    return this.db
+      .prepare(`SELECT h.*, i.id AS item_id ${FROM} WHERE ${where.sql}${after} ORDER BY h.last_visit_at DESC, h.id DESC LIMIT ?`)
+      .all(...where.params, ...(cursor ? [cursor.lastVisitAt, cursor.lastVisitAt, cursor.id] : []), limit) as HistoryRow[];
   }
 
   get(ids: number[]): HistoryRow[] {
     if (!ids.length) return [];
-    return this.db.prepare(`SELECT * FROM history WHERE id IN (${ids.map(() => '?').join(', ')})`).all(...ids) as HistoryRow[];
+    return this.db.prepare(`SELECT h.*, i.id AS item_id ${FROM} WHERE h.id IN (${ids.map(() => '?').join(', ')})`).all(...ids) as HistoryRow[];
   }
 
   count(): number {
     return this.db.prepare('SELECT COUNT(*) FROM history').pluck().get() as number;
+  }
+
+  delete(ids: number[]): number {
+    const remove = this.db.prepare('DELETE FROM history WHERE id = ?');
+    return ids.reduce((count, id) => count + remove.run(id).changes, 0);
+  }
+
+  deleteSite(domain: string): number {
+    const site = domainSql([domain], 'domain');
+    return this.db.prepare(`DELETE FROM history WHERE ${site.clauses[0]}`).run(...site.params).changes;
   }
 
   /** Drops visits older than `before` (epoch ms). */

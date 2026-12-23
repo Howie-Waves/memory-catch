@@ -54,7 +54,14 @@ export default tseslint.config(
   },
   {
     files: ['apps/web/src/**'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [WEB_PACKAGE_RULE] }] },
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [WEB_PACKAGE_RULE] }],
+      // the schemas pull in zod, which the browser has no use for
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [{ name: '@memory-catch/contract', allowTypeImports: true, message: 'Import types only; values come from @memory-catch/contract/{constants,rules,presets}.' }] },
+      ],
+    },
   },
 
   // ---- web layering ------------------------------------------------------

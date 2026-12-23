@@ -10,6 +10,7 @@ const STATUS: Record<ErrorCode, number> = {
   llm_not_configured: 409,
   llm_error: 502,
   conversation_too_long: 409,
+  extension_not_paired: 403,
   internal: 500,
 };
 
@@ -28,6 +29,7 @@ export class AppError extends Error {
 }
 
 export const notFound = (what: string) => new AppError('not_found', `${what}不存在`);
+export const conflict = (message: string) => new AppError('conflict', message);
 export const badRequest = (message: string, details?: unknown) => new AppError('bad_request', message, details);
 
 export function errorMessage(error: unknown): string {

@@ -2,11 +2,13 @@ import { Readability } from '@mozilla/readability';
 import type { ItemMeta } from '@memory-catch/contract';
 import { resolveLang } from './lang';
 import { readMeta } from './meta';
-import { htmlToText } from './text';
+import { htmlToMarkdown } from './text';
 
 export interface ExtractedArticle {
   title: string;
+  /** Light Markdown: see htmlToMarkdown. */
   text: string;
+  format: 'markdown';
   byline?: string;
   excerpt?: string;
   lang?: string;
@@ -90,21 +92,22 @@ export function extractArticle(doc: Document, opts: ExtractOptions = {}): Extrac
 
   let article: ReturnType<Readability['parse']>;
   try {
-    // Readability rearranges the document it reads, so it gets its own copy
-    article = new Readability(visible.cloneNode(true) as Document, { charThreshold: minChars }).parse();
+    // Readability rearranges the document it reads, so it gets its own copy; class names tell the language of code
+    article = new Readability(visible.cloneNode(true) as Document, { charThreshold: minChars, keepClasses: true }).parse();
   } catch {
     article = null;
   }
 
-  let text = article?.content ? htmlToText(inertContainer(doc, article.content)) : '';
+  let text = article?.content ? htmlToMarkdown(inertContainer(doc, article.content)) : '';
   if (text.length < minChars && visible.body) {
-    const fallback = htmlToText(visible.body);
+    const fallback = htmlToMarkdown(visible.body);
     if (fallback.length > text.length) text = fallback;
   }
 
   const result: ExtractedArticle = {
     title: (article?.title || metaTitle || doc.title || '').trim(),
     text: text.slice(0, maxChars),
+    format: 'markdown',
     byline: article?.byline?.trim() || undefined,
     excerpt: article?.excerpt?.trim() || meta.description,
     lang: resolveLang(text, article?.lang?.trim() || metaLang),

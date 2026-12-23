@@ -111,11 +111,123 @@ describe('JobRunner', () => {
     expect(peak).toBe(2);
   });
 
+  it('looks at the queue once, however many jobs are added at the same moment', async () => {
+    let finish = () => {};
+    const busy = new Promise<void>((resolve) => (finish = resolve));
+    const r = runner([{ type: 'enrich', lane: 'llm', run: () => busy }]);
+    const looks = vi.spyOn(repos.jobs, 'nextRunAfter');
+    r.start();
+    for (let i = 0; i < 50; i++) r.schedule('enrich', { itemId: item() });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(looks).toHaveBeenCalledTimes(1); // once per job would keep a big library from answering for half a minute
+    finish();
+    await r.stop();
+  });
+
   it('deduplicates active jobs of the same type and item', () => {
     const r = runner([{ type: 'enrich', lane: 'llm', run: async () => {} }]);
     const id = item();
     expect(r.schedule('enrich', { itemId: id })).not.toBeNull();
     expect(r.schedule('enrich', { itemId: id })).toBeNull();
+  });
+
+  it('runs once more when the same work was asked for while it ran', async () => {
+    const seen: unknown[] = [];
+    const id = item();
+    const r: JobRunner = runner([
+      {
+        type: 'embed',
+        lane: 'embed',
+        run: async ({ payload }) => {
+          seen.push(payload);
+          // the text of the page changes while the old one is being read
+          if (seen.length === 1) r.schedule('embed', { itemId: id, payload: { again: true } });
+        },
+      },
+    ]);
+    r.schedule('embed', { itemId: id });
+    await r.drain();
+    expect(seen).toEqual([{}, { again: true }]);
+    expect(repos.jobs.status()).toEqual({ queued: 0, running: 0, failed: 0 });
+  });
+
+  it('starts over instead of failing when it was asked for again meanwhile', async () => {
+    let calls = 0;
+    const id = item();
+    const r: JobRunner = runner([
+      {
+        type: 'enrich',
+        lane: 'llm',
+        run: async () => {
+          calls++;
+          if (calls > 1) return;
+          r.schedule('enrich', { itemId: id });
+          throw new PermanentJobError('the old text was broken');
+        },
+      },
+    ]);
+    r.schedule('enrich', { itemId: id });
+    await r.drain();
+    expect(calls).toBe(2);
+    expect(repos.jobs.status().failed).toBe(0);
+  });
+
+  it('merges what is asked for twice while it waits: earliest time, highest priority, both wishes', async () => {
+    const payloads: unknown[] = [];
+    const r = runner([{ type: 'enrich', lane: 'llm', run: async ({ payload }) => void payloads.push(payload) }]);
+    const id = item();
+    r.schedule('enrich', { itemId: id, payload: { force: true }, delayMs: 60_000, priority: 80 });
+    r.schedule('enrich', { itemId: id });
+    await r.drain();
+    expect(payloads).toEqual([{ force: true }]);
+  });
+
+  it('does what matters now before what can wait', async () => {
+    const order: number[] = [];
+    const r = runner([{ type: 'embed', lane: 'embed', run: async ({ job }) => void order.push(job.item_id!) }], { embed: 1 });
+    const [bulk, now] = [item(), item()];
+    r.schedule('embed', { itemId: bulk, priority: 80 });
+    r.schedule('embed', { itemId: now });
+    await r.drain();
+    expect(order).toEqual([now, bulk]);
+  });
+
+  it('clears away old finished jobs and keeps recent and failed ones a while', async () => {
+    const r = runner([
+      { type: 'embed', lane: 'embed', run: async () => {} },
+      { type: 'enrich', lane: 'llm', run: async () => Promise.reject(new PermanentJobError('no')) },
+    ]);
+    const id = item();
+    r.schedule('embed', { itemId: id });
+    r.schedule('enrich', { itemId: id });
+    await r.drain();
+    const count = () => repos.db.prepare('SELECT COUNT(*) FROM jobs').pluck().get();
+    r.prune();
+    expect(count()).toBe(2);
+    clock.advance(2 * 86_400_000);
+    r.prune();
+    expect(count()).toBe(1); // the failed one is still shown
+    clock.advance(31 * 86_400_000);
+    r.prune();
+    expect(count()).toBe(0);
+  });
+
+  it('looks for work once, however many jobs are queued in one go', async () => {
+    let left = 500;
+    let finished!: () => void;
+    const done = new Promise<void>((resolve) => (finished = resolve));
+    const r = new JobRunner({
+      jobs: repos.jobs,
+      clock,
+      logger: silentLogger,
+      handlers: [{ type: 'embed', lane: 'embed', run: async () => void (--left === 0 && finished()) }],
+    });
+    const looks = vi.spyOn(repos.jobs, 'nextRunAfter');
+    r.start();
+    for (let i = 0; i < 500; i++) r.schedule('embed', { itemId: item() });
+    await done;
+    await r.stop();
+    expect(looks.mock.calls.length).toBeLessThan(510); // once per finished job, not once more per queued one
   });
 
   it('wakes up on its own once started', async () => {

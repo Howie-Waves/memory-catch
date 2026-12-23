@@ -11,8 +11,14 @@ interface BridgeValue {
 
 const BridgeContext = createContext<BridgeValue>({ bridge: null, available: false, checked: true });
 
-/** Detects the Memory-Catch extension (content script or side panel host) once per page. */
-export function BridgeProvider({ children, bridge: injected }: { children: ReactNode; bridge?: BrowserBridge | null }) {
+export interface BridgeProviderProps {
+  children: ReactNode;
+  /** For tests; null means there is no extension. */
+  bridge?: BrowserBridge | null;
+}
+
+/** Detects the Memory-Catch extension (content script or side panel host), again whenever the user comes back to the page. */
+export function BridgeProvider({ children, bridge: injected }: BridgeProviderProps) {
   const bridge = useMemo(() => (injected !== undefined ? injected : createBrowserBridge()), [injected]);
   const [available, setAvailable] = useState(Boolean(bridge?.available));
   const [checked, setChecked] = useState(bridge === null);
@@ -26,9 +32,12 @@ export function BridgeProvider({ children, bridge: injected }: { children: React
       setChecked(true);
     });
     const off = bridge.onChange((ok) => alive && setAvailable(ok));
+    const onVisible = () => document.visibilityState === 'visible' && void bridge.check();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive = false;
       off();
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [bridge]);
 

@@ -16,6 +16,7 @@ export class StatsService {
     private readonly ctx: CoreContext,
     private readonly llmInfo: () => LlmInfo,
     private readonly embedderStatus: () => EmbedderStatus,
+    private readonly extensionSeenAt: () => string | null = () => null,
   ) {}
 
   health(): Health {
@@ -71,6 +72,9 @@ export class StatsService {
       jobs: repos.jobs.status(),
       llmConfigured: this.llmInfo().configured,
       embedder: this.embedderStatus(),
+      history: repos.history.count(),
+      topics: repos.topics.count(),
+      extensionSeenAt: this.extensionSeenAt(),
     };
   }
 }

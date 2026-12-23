@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { API_BASE, type ErrorBody } from '@memory-catch/contract';
+import { API_BASE, MCP_PATH, type ErrorBody } from '@memory-catch/contract';
 import { AppError, type Core, type Logger } from '@memory-catch/core';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { ZodError } from 'zod';
 import { securityMiddleware } from './http/security';
+import { createMcpEndpoint } from './mcp';
 import { createApiRoutes } from './routes/api';
 
 export interface AppOptions {
@@ -24,11 +25,14 @@ const CSP = [
   "img-src 'self' data: blob: https: http:",
   "font-src 'self' data:",
   "connect-src 'self'",
-  // the extension's side panel embeds the UI in an iframe
-  "frame-ancestors 'self' chrome-extension: moz-extension:",
   "base-uri 'self'",
   "form-action 'self'",
+  "object-src 'none'",
 ].join('; ');
+
+/** The extension's side panel embeds the interface in an iframe: the known extensions, or any while none is known. */
+const frameAncestors = (extensionIds: string[]) =>
+  ["'self'", ...(extensionIds.length ? extensionIds.flatMap((id) => [`chrome-extension://${id}`, `moz-extension://${id}`]) : ['chrome-extension:', 'moz-extension:'])].join(' ');
 
 const NO_UI_PAGE = `<!doctype html><meta charset="utf-8"><title>Memory-Catch</title>
 <body style="font-family:system-ui;max-width:640px;margin:15vh auto;padding:0 24px;line-height:1.6">
@@ -45,16 +49,22 @@ export function createApp(core: Core, opts: AppOptions): Hono {
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
   });
-  app.use('*', securityMiddleware({ port: opts.port, extraOrigins: devOrigins }));
+  app.use('*', securityMiddleware({ port: opts.port, extraOrigins: devOrigins, extensionAllowed: (caller) => core.pairing.allows(caller) }));
 
   app.route(API_BASE, createApiRoutes(core, { version: opts.version, port: opts.port }));
-  app.all(`${API_BASE}/*`, (c) => c.json({ error: { code: 'not_found', message: '接口不存在' } } satisfies ErrorBody, 404));
+  // also /api/health and the like: a wrong address must say so, not answer with the interface
+  for (const path of ['/api', '/api/*']) {
+    app.all(path, (c) => c.json({ error: { code: 'not_found', message: `接口不存在。所有接口都在 ${API_BASE} 下面` } } satisfies ErrorBody, 404));
+  }
+
+  const mcp = createMcpEndpoint(core, opts.version);
+  app.all(MCP_PATH, (c) => mcp.fetch(c.req.raw));
 
   if (opts.webDir) {
     const webDir = opts.webDir;
     app.use('*', async (c, next) => {
       await next();
-      c.header('Content-Security-Policy', CSP);
+      c.header('Content-Security-Policy', `${CSP}; frame-ancestors ${frameAncestors(core.pairing.allowedIds())}`);
       if (c.res.headers.get('content-type')?.includes('text/html')) c.header('Cache-Control', 'no-cache');
     });
     app.use('/assets/*', async (c, next) => {

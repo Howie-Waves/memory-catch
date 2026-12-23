@@ -1,0 +1,7 @@
+{
+  "description": { "message": "Close tabs without worry and get them back with a sentence. Remembers the pages you read, catches your tabs in one click." },
+  "commandOpen": { "message": "Open Memory-Catch and start searching" },
+  "commandCatchTab": { "message": "Catch the current tab" },
+  "commandCatchWindow": { "message": "Catch all tabs of this window" },
+  "commandSidePanel": { "message": "Open the Memory-Catch side panel" }
+}

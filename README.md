@@ -2,33 +2,59 @@
 
 **放心关掉标签页，想要时说一句话就能找回来。**
 
-Memory-Catch 是一个对话式浏览器标签页收纳与检索 Agent。它把舍不得关的论文、技术博客、API 文档连同正文一起收进本地资料库，然后关掉这些标签页；以后用一句模糊的话就能把它们找回来、重新打开。
+你在浏览器里认真看过的网页，Memory-Catch 会自动记住（连正文一起），存在你自己的电脑上。以后只要记得一点点——「上周那篇讲缓存占显存的」——就能找回来，还能接着问它问题。
 
-![资料库](docs/images/library.jpg)
+![首页：搜索、今天看过的、最近在看的主题](docs/images/home.jpg)
 
-| 对话找回 | 浏览器侧边栏 | 条目详情 |
+| 用一句话搜索 | 网页弹窗里直接找 | 侧边栏：这一页我看过吗 |
 | --- | --- | --- |
-| ![对话](docs/images/chat.jpg) | ![侧边栏](docs/images/sidepanel.jpg) | ![详情](docs/images/item.jpg) |
+| ![搜索](docs/images/search.jpg) | ![弹窗](docs/images/popup.png) | ![侧边栏](docs/images/sidepanel.jpg) |
 
-## 功能
+<details>
+<summary>更多截图：主题、资料库、阅读页、对话、设置</summary>
 
-- **一键收纳**：可以收当前标签页、整个窗口，或闲置超过 N 小时的标签页（快捷键 `Alt+Shift+S` / `Alt+Shift+W`，也可以用右键菜单）。`Alt+Shift+M` 打开侧边栏。
-- **对话式收纳**：在侧边栏说"把和论文无关的标签都收起来"，助手会挑出候选标签页，你确认后再执行。
-- **抓的是你看到的正文**：
-  - 用 Readability 抽取正文，支持登录后的页面和前端渲染的页面。
-  - 带上论文元数据（作者、DOI、arXiv ID）。
-  - PDF 由扩展下载后交给服务端解析；arXiv 的 abs 页和 pdf 页会自动合并成一条。
-- **零丢失**：内容先落盘（服务端确认，或扩展本地预写日志）才会关闭标签页；服务没启动也能收纳，恢复后自动同步。
-- **后台理解**：模型自动生成中文摘要、类型、主题标签、中英双语关键词、要点，还会给每批收纳起名字。
-- **混合检索**：关键词（中文分词 + BM25）、本地语义向量和时间、类型、标签、网站筛选，三路融合排序。
-- **对话找回**：Agent 会多次检索、按时间过滤，回答里带可点击的引用 `[1][2]`，一键重新打开（多个页面会恢复成一个标签组）。
-- **本地优先**：数据只存在本机（`~/.memory-catch`），只把必要内容发给你自己选的模型服务商。不配模型也能用：收纳和检索照常，对话会退化为检索结果列表。
+| 内容相近的网页自动归成主题 | 资料库：按天看，或按批次看 |
+| --- | --- |
+| ![主题](docs/images/topics.jpg) | ![资料库](docs/images/library.jpg) |
+
+| 存下来的正文重新排版，旁边是相关网页 | 问助手，回答里带出处 |
+| --- | --- |
+| ![阅读页](docs/images/item.jpg) | ![对话](docs/images/chat.jpg) |
+
+![设置：看多久才记住、哪些网站不记](docs/images/settings.jpg)
+
+</details>
+
+## 能做什么
+
+**不用管，它自己记**
+- 一个网页看满 20 秒就会自动记住（时间可以改）；来回切换标签页时，时间会累加。
+- 一闪而过、没存下来的网页，也能靠浏览历史找到。
+- 舍不得关的标签页，一键全部收起来：先存好，再关闭，关错了可以撤销。
+- 服务没启动时也能收，会先存在扩展里，之后自动补上。
+
+**找得回来**
+- 搜索框里直接说人话：「这个月看的讲显存的文章」会自动理解成时间 + 类型 + 内容，理解错了点一下就能去掉。
+- 中文能找到英文网页，反过来也行。
+- 到处都能找：网页弹窗（`Alt+Shift+F`）、地址栏（输入 `mc` 再按空格）、侧边栏（`Alt+Shift+M`）、网页版（`⌘K`）。
+- 也可以交给对话助手：它会翻资料库和浏览历史，回答里带出处，点一下就能重新打开。
+
+**想得起来**
+- 自动把内容相近的网页归成主题。
+- 首页会提醒你：哪些很久以前存的网页，正好和你最近在看的有关。
+- 每个网页旁边都会列出你看过的相关网页。
+
+**放得下心**
+- 数据只在你电脑上（`~/.memory-catch`），没有账号，没有统计上报。
+- 可以随时暂停记录，也可以指定哪些网站永远不记。无痕窗口、常见的邮箱、登录和支付网站默认不记；网上银行请自己加进去。
+- 每天自动备份，数据升级前也会备份；可以导出，也可以导入书签和链接清单。
+- 第一个连上的扩展会自动通过；之后再有别的扩展想连接，要你点「允许」才行。
 
 ## 快速开始
 
-需要 Node.js ≥ 22.12 和 pnpm。
+需要 Node.js ≥ 22.12、pnpm，以及 Chrome 或 Edge 123 以上。
 
-**1. 安装、构建、启动服务**
+**1. 安装、构建、启动**
 
 ```bash
 pnpm install
@@ -42,102 +68,104 @@ pnpm build
 pnpm start
 ```
 
-服务启动后打开 <http://localhost:7749>。
+然后打开 <http://localhost:7749>。
 
-**2. 加载浏览器扩展**
+**2. 装浏览器扩展**
 
-Chrome 或 Edge 打开 `chrome://extensions`，开启"开发者模式"，点"加载已解压的扩展程序"，选择 `apps/extension/dist`。
+打开 `chrome://extensions`，开启「开发者模式」，点「加载已解压的扩展程序」，选择 `apps/extension/dist`。装好后网页会自动连上。
 
 **3. 配置模型（可选）**
 
-在 <http://localhost:7749/settings> 选择服务商，填 API Key，点"测试连接"后保存。
+在 <http://localhost:7749/settings> 选服务商、填 API Key、点「测试连接」。支持任何兼容 OpenAI 或 Anthropic 接口的服务，内置智谱、DeepSeek、Kimi、通义、阶跃星辰、硅基流动、OpenRouter、Ollama 等预设。
 
-模型接入：
-- 支持任何兼容 OpenAI 或 Anthropic 接口的服务。内置预设：阶跃星辰、DeepSeek、Kimi、智谱、通义、硅基流动、OpenRouter、Ollama、OpenAI、Anthropic。
-- 想复用 CC Switch 的配置：选"本机 CC Switch 代理"（`http://127.0.0.1:15721`），需要先在 CC Switch 里开启代理。
-- API Key 只保存在本机，设置页面永远不会把它回传给界面。
+不配模型也能用：自动记住、搜索、主题都照常，只是没有摘要，问助手时也只会列出搜索结果。搜索用的语义模型在本机运行，免费，第一次会下载约 135MB。
 
-语义检索：
-- 默认用本地多语言模型，免费、离线，首次使用会下载约 120MB。
-- 也可以在设置里换成 OpenAI 兼容的 Embedding 接口，比如硅基流动的 `BAAI/bge-m3`。
-
-**4. 想先试试、不配模型**
-
-用演示模式：内置规则模型，不联网、不花钱。
-
-```bash
-pnpm start:demo
-```
+**想先看看效果？** 用一批假数据试用，不联网、不花钱：
 
 ```bash
 pnpm seed:demo
 ```
 
-**5. 配好真实模型后做一次冒烟测试**
-
-只会花几分钱，而且不会动你的资料库：
-
 ```bash
-pnpm smoke
+pnpm start:demo
 ```
 
-**6. 登录后自动启动（macOS，可选）**
+### 从旧版本更新
 
-让服务常驻后台：登录时自动启动，意外退出会自动重启，日志在 `~/.memory-catch/logs/server.log`。
+```bash
+pnpm install
+```
+
+```bash
+pnpm build
+```
+
+重新 `pnpm start`，再到 `chrome://extensions` 点扩展上的刷新按钮。旧数据会自动升级，升级前会先备份到 `~/.memory-catch/backups`。
+
+### 登录后自动启动（macOS，可选）
 
 ```bash
 pnpm service:install
 ```
 
-查看状态用 `pnpm service:status`，取消用 `pnpm service:uninstall`。更新代码后重新 `pnpm build`，再运行一次 `pnpm service:install`。
+查看状态用 `pnpm service:status`，取消用 `pnpm service:uninstall`。更新代码后先 `pnpm build`，再运行一次 `pnpm service:install`。
+
+## 给别的 AI 工具用（MCP）
+
+MCP 是一种让 AI 工具互相调用的通用接口。Memory-Catch 提供了只读的一组工具：搜资料库、读网页全文、找相关网页、看主题、查浏览历史。以 Claude Code 为例：
+
+```bash
+claude mcp add --transport http memory-catch http://localhost:7749/mcp
+```
 
 ## 开发
 
-```bash
-pnpm dev
-```
+| 命令 | 作用 |
+| --- | --- |
+| `pnpm dev` | 同时启动服务（自动重启）、界面（<http://localhost:5173>，热更新）和扩展的监听构建。扩展弹窗的设置里把服务地址改成 `http://localhost:5173` |
+| `pnpm check` | 类型检查、代码规范（含分层规则）和 430 多个单元/组件测试 |
+| `pnpm test:e2e` | 在真的 Chromium 里装上扩展，跑完整流程 |
+| `pnpm eval:search` | 搜索质量评测：88 个问题，看第一条就对的比例 |
+| `pnpm eval:speed` | 造一个 4000 页的资料库，测各项操作要多久 |
+| `pnpm smoke` | 用你配置的真实模型做一次小测试（几分钱，不动你的数据） |
 
-会同时启动 API（自动重启）、Vite（http://localhost:5173，热更新）和扩展的监听构建。开发时，在扩展弹窗的设置里把服务地址改成 `http://localhost:5173`。
+**搜索质量**（真实的本地语义模型）：
 
-```bash
-pnpm check
-```
+| | v0.1 | v0.2 |
+| --- | --- | --- |
+| 调试时用的 50 个问题，第一条就对 | 60% | 98% |
+| 之后另写的 38 个问题，第一条就对 | 55% | 87% |
 
-依次运行类型检查、lint（含架构分层规则）和单元/集成/组件测试，共 150+ 个用例。
+第二行更接近真实水平。有两处中文分词的问题是看了这批题才修的，修之前是 84%。
 
-```bash
-pnpm test:e2e
-```
+**速度**（4000 个网页、2 万条历史）：一次搜索约 30 毫秒；在后台整理主题时，服务最久停顿不到 0.1 秒。
 
-用 Playwright 启动真实 Chromium 并加载扩展，测完整链路：收纳 → 检索 → 对话 → 重开 → 离线同步。
-
-## 架构：界面可以随时整体重写
+### 架构：界面可以随时整体重写
 
 ```
 apps/web        React 界面（可替换）── 只依赖 ──▶ packages/client（与框架无关的 SDK）
-apps/extension  MV3 扩展（采集 + 开关标签页）──▶ packages/client
+apps/extension  浏览器扩展（记录 + 开关标签页）──▶ packages/client
                                                      │  HTTP + SSE，契约 v1
-apps/server     Hono 适配层 + 托管界面 ──▶ packages/core（存储/检索/任务/模型/Agent）
+apps/server     HTTP 与 MCP 接口 + 托管界面 ──▶ packages/core（存储/检索/任务/模型/Agent）
+packages/extract 从网页里取出正文，扩展和服务共用
                          全部共享 packages/contract（zod 契约，唯一事实来源，自动生成 OpenAPI）
 ```
 
-- **契约即边界**：所有请求、响应、SSE 事件和扩展桥接消息都由 `packages/contract` 定义。服务端用它做校验，测试用它校验响应；API 文档在 `/api/v1/openapi.json`。
-- **换一个前端**：任何框架都可以复用 `@memory-catch/client`，里面有 `createApiClient`、`streamChat`、`chatReducer`、`subscribeServerEvents` 和 `createBrowserBridge`。新界面构建出来后，用 `MEMORY_CATCH_WEB_DIR` 指给服务端托管即可，扩展和后端都不用改。
-- **在现有界面上改版**：`apps/web` 分三层：
+- **契约即边界**：请求、响应、事件和扩展消息都由 `packages/contract` 定义。服务用它校验输入，测试用它校验输出；接口文档在 `/api/v1/openapi.json`。
+- **换一个前端**：任何框架都可以复用 `@memory-catch/client`。新界面构建出来后，用 `MEMORY_CATCH_WEB_DIR` 指给服务托管，扩展和后端都不用改。
+- **在现有界面上改版**：`apps/web` 分三层，方向由 `eslint.config.js` 强制检查：
   - `features/*/model`：数据与状态，改版时保留。
   - `features/*/view`：页面。
-  - `shared/ui` + `theme/tokens.css`：设计系统和设计 token。
+  - `shared/ui` + `theme/tokens.css`：组件和颜色、字体、圆角。
+- 更详细的讲解：[v0.2 升级讲解](docs/guides/Memory-Catch%20v0.2%20升级讲解.md)（这次改了什么、为什么）、[开发者手册](docs/guides/Memory-Catch%20开发者手册.md)（从零讲起）。
 
-  依赖方向由 `eslint.config.js` 强制检查。
-- 完整的设计说明见 [docs/superpowers/specs](docs/superpowers/specs/2026-11-30-memory-catch-design.md)。
+## 安全
 
-## 安全与隐私
-
-- 服务只监听 `127.0.0.1`。
-- 校验 Host（防 DNS 重绑定）和 Origin（只允许 Memory-Catch 自身和浏览器扩展）。
-- 写操作必须是 JSON，防表单式 CSRF。
-- 页面带 CSP。
-- 没有任何遥测；可以在设置页导出或清空全部数据。
+- 服务只监听本机（`127.0.0.1`），并检查请求来自哪里：别的网页和没允许过的扩展读不到你的数据。
+- 会发给模型服务商的只有两种内容：你主动保存的网页（用来写摘要），和你提问时找到的相关片段。自动记住的网页默认不写摘要，也就不会整篇发出去。
+- API Key 只存在本机，不会回传给界面；在 macOS 上可以改存到系统钥匙串。
+- 网页内容一律当作资料，不当作指令，防止网页里藏的话指挥助手。
+- 仍要注意：能读写所有网站的扩展，理论上可以在 Memory-Catch 自己的网页里动手脚。只装你信得过的扩展。
 
 ## 配置项（环境变量）
 
@@ -145,7 +173,8 @@ apps/server     Hono 适配层 + 托管界面 ──▶ packages/core（存储/�
 | --- | --- |
 | `MEMORY_CATCH_PORT` | 端口，默认 7749 |
 | `MEMORY_CATCH_HOME` | 数据目录，默认 `~/.memory-catch` |
-| `MEMORY_CATCH_LLM_FORMAT` / `_BASE_URL` / `_API_KEY` / `_MODEL` | 未在设置页配置时使用的默认模型 |
+| `MEMORY_CATCH_LLM_FORMAT` / `_BASE_URL` / `_API_KEY` / `_MODEL` | 没在设置页配置时用的模型 |
 | `MEMORY_CATCH_EMBEDDER` | `local` / `openai` / `off` / `fake` |
-| `MEMORY_CATCH_HF_ENDPOINT` | 本地向量模型的下载镜像，例如 `https://hf-mirror.com` |
+| `MEMORY_CATCH_HF_ENDPOINT` | 本地语义模型的下载镜像，例如 `https://hf-mirror.com` |
+| `MEMORY_CATCH_PROXY_ALL=1` | 国内模型服务商也走代理（默认直连） |
 | `MEMORY_CATCH_FAKE_LLM=1` | 演示模式（规则模型） |

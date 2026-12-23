@@ -1,6 +1,6 @@
 import type { JobsStatus } from '@memory-catch/contract';
 import { placeholders, type Db } from '../db/database';
-import type { JobRow } from './rows';
+import { parseJson, type JobRow } from './rows';
 
 export interface EnqueueOptions {
   type: string;
@@ -15,8 +15,33 @@ export interface EnqueueOptions {
 export class JobsRepo {
   constructor(private readonly db: Db) {}
 
-  /** Inserts a job unless an identical active (queued/running) job exists. Returns the new id or null. */
+  /**
+   * Inserts a job. When the same work is already waiting, the two are merged; when it is running right now,
+   * it runs once more afterwards — what it is working on may already be out of date (the page's text arrived
+   * while the old version was being read). Returns the new id, or null when it joined an existing job.
+   */
   enqueue(opts: EnqueueOptions, now: number): number | null {
+    return this.db.transaction(() => (this.join(opts, now) ? null : this.insert(opts, now)))();
+  }
+
+  private join(opts: EnqueueOptions, now: number): boolean {
+    const target = opts.itemId ?? opts.sessionId;
+    if (target === undefined || target === null) return false;
+    const column = opts.itemId !== undefined && opts.itemId !== null ? 'item_id' : 'session_id';
+    const active = this.db
+      .prepare(`SELECT id, state, payload, priority, run_after, rerun FROM jobs WHERE type = ? AND ${column} = ? AND state IN ('queued', 'running')`)
+      .get(opts.type, target) as Pick<JobRow, 'id' | 'state' | 'payload' | 'priority' | 'run_after' | 'rerun'> | undefined;
+    if (!active) return false;
+    const waiting = active.state === 'queued';
+    const payload = JSON.stringify({ ...(waiting || active.rerun ? parseJson(active.payload, {}) : {}), ...opts.payload });
+    const runAfter = waiting ? Math.min(active.run_after, opts.runAfter ?? now) : (opts.runAfter ?? now);
+    this.db
+      .prepare('UPDATE jobs SET payload = ?, run_after = ?, priority = ?, rerun = ?, attempts = CASE WHEN ? THEN 0 ELSE attempts END, updated_at = ? WHERE id = ?')
+      .run(payload, runAfter, Math.min(active.priority, opts.priority ?? 50), waiting ? 0 : 1, waiting ? 1 : 0, now, active.id);
+    return true;
+  }
+
+  private insert(opts: EnqueueOptions, now: number): number | null {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO jobs (type, priority, item_id, session_id, payload, state, attempts, max_attempts,
@@ -52,8 +77,19 @@ export class JobsRepo {
       .get(now, now, ...types) as JobRow | undefined;
   }
 
+  /** Marks a job as done, or puts it back in the queue when it was asked for again in the meantime. */
   complete(id: number, now: number): void {
+    if (this.requeueIfAsked(id, now)) return;
     this.db.prepare("UPDATE jobs SET state = 'done', last_error = NULL, updated_at = ? WHERE id = ?").run(now, id);
+  }
+
+  /** Returns true when the job was asked for again while it ran: it starts over with a fresh set of attempts. */
+  requeueIfAsked(id: number, now: number): boolean {
+    return (
+      this.db
+        .prepare("UPDATE jobs SET state = 'queued', attempts = 0, rerun = 0, last_error = NULL, updated_at = ? WHERE id = ? AND rerun = 1")
+        .run(now, id).changes > 0
+    );
   }
 
   retry(id: number, error: string, runAfter: number, now: number): void {
@@ -68,7 +104,7 @@ export class JobsRepo {
 
   /** Crash recovery: anything left "running" by a previous process goes back to the queue. */
   resetRunning(now: number): number {
-    return this.db.prepare("UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'running'").run(now).changes;
+    return this.db.prepare("UPDATE jobs SET state = 'queued', rerun = 0, updated_at = ? WHERE state = 'running'").run(now).changes;
   }
 
   setAttempts(id: number, attempts: number): void {
@@ -118,9 +154,11 @@ export class JobsRepo {
     this.db.prepare("DELETE FROM jobs WHERE type = ? AND item_id = ? AND state = 'queued'").run(type, itemId);
   }
 
-  /** Housekeeping: forget finished jobs older than `before`. */
-  pruneDone(before: number): number {
-    return this.db.prepare("DELETE FROM jobs WHERE state = 'done' AND updated_at < ?").run(before).changes;
+  /** Housekeeping: forgets jobs that finished before these moments (epoch ms). */
+  prune(before: { done: number; failed: number }): number {
+    return this.db
+      .prepare("DELETE FROM jobs WHERE (state = 'done' AND updated_at < ?) OR (state = 'failed' AND updated_at < ?)")
+      .run(before.done, before.failed).changes;
   }
 
   clearFailed(type: string, itemId: number): void {

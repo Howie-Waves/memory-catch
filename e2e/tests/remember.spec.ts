@@ -2,14 +2,10 @@
  * The way people actually browse: read a page, close the tab as usual, and later ask for it.
  * (Lyrics and recipe pages are placeholders served by the fixture site under made-up names.)
  */
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium, expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { SERVER, SITE_PORT } from '../env';
+import { startBrowser } from '../extension';
 
-const extensionPath = fileURLToPath(new URL('../../apps/extension/dist', import.meta.url));
 // local addresses are never remembered automatically, so the pages get ordinary-looking names
 const LYRICS = `http://lyrics.test:${SITE_PORT}/chengdu-lyrics.html`;
 const RECIPE = `http://recipes.test:${SITE_PORT}/butter-cookies.html`;
@@ -18,23 +14,11 @@ let context: BrowserContext;
 let worker: Worker;
 
 test.beforeAll(async () => {
-  context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'mc-e2e-remember-')), {
-    channel: 'chromium',
-    headless: true,
-    locale: 'zh-CN',
-    args: [
-      `--disable-extensions-except=${extensionPath}`,
-      `--load-extension=${extensionPath}`,
-      '--lang=zh-CN',
-      '--host-resolver-rules=MAP lyrics.test 127.0.0.1, MAP recipes.test 127.0.0.1',
-      // a system proxy (e.g. Clash) would try to resolve the made-up names itself and fail
-      '--no-proxy-server',
-    ],
-  });
-  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  await worker.evaluate(async (url) => {
-    await (globalThis as any).memoryCatch.saveSettings({ serverUrl: url });
-  }, SERVER);
+  ({ context, worker } = await startBrowser([
+    '--host-resolver-rules=MAP lyrics.test 127.0.0.1, MAP recipes.test 127.0.0.1',
+    // a system proxy (e.g. Clash) would try to resolve the made-up names itself and fail
+    '--no-proxy-server',
+  ]));
   // read for 3 seconds instead of 20, so the test is quick
   await fetch(`${SERVER}/api/v1/settings`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ capture: { dwellSeconds: 3 } }) });
   await worker.evaluate(async () => (globalThis as any).memoryCatch.captureConfig.refresh());
@@ -83,7 +67,7 @@ test('a page read and then closed as usual is found and reopened by asking', asy
 
   const page = await context.newPage();
   await ask(page, '我之前好像找了一首叫《成都》的歌的歌词，是吗？你把那个标签也给我打开。');
-  const open = page.getByRole('button', { name: '打开这 1 个页面' });
+  const open = page.getByRole('button', { name: '打开这个页面' });
   await expect(open).toBeVisible();
   await open.click();
   await expect.poll(async () => (await openUrls()).includes(LYRICS)).toBe(true);
@@ -99,7 +83,7 @@ test('a page only glanced at is found in the browser history and reopened', asyn
   await ask(page, '我刚才看了一眼黄油曲奇的做法，帮我重新打开');
   await expect(page.getByText('黄油曲奇的做法 - 下厨房（测试）').first()).toBeVisible();
   await expect(page.getByText('浏览历史', { exact: true }).first()).toBeVisible();
-  await page.getByRole('button', { name: '打开这 1 个页面' }).click();
+  await page.getByRole('button', { name: '打开这个页面' }).click();
   await expect.poll(async () => (await openUrls()).includes(RECIPE)).toBe(true);
   await page.close();
 });

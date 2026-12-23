@@ -11,6 +11,8 @@ export interface ChunkRow {
 export interface EmbeddingRow {
   id: number;
   item_id: number;
+  /** The item's card (title, summary, tags) rather than a passage of its text. */
+  card: boolean;
   vector: Float32Array;
 }
 
@@ -72,18 +74,18 @@ export class ChunksRepo {
   /** Streams all embeddings produced by `model` (other models' vectors are incompatible). */
   *embeddings(model: string): Generator<EmbeddingRow> {
     const stmt = this.db.prepare(
-      'SELECT id, item_id, embedding FROM chunks WHERE embed_model = ? AND embedding IS NOT NULL ORDER BY id',
+      'SELECT id, item_id, idx, embedding FROM chunks WHERE embed_model = ? AND embedding IS NOT NULL ORDER BY id',
     );
-    for (const row of stmt.iterate(model) as Iterable<{ id: number; item_id: number; embedding: Buffer }>) {
-      yield { id: row.id, item_id: row.item_id, vector: bufferToVector(row.embedding) };
+    for (const row of stmt.iterate(model) as Iterable<{ id: number; item_id: number; idx: number; embedding: Buffer }>) {
+      yield { id: row.id, item_id: row.item_id, card: row.idx === CARD_IDX, vector: bufferToVector(row.embedding) };
     }
   }
 
   embeddingsForItem(itemId: number, model: string): EmbeddingRow[] {
     const rows = this.db
-      .prepare('SELECT id, item_id, embedding FROM chunks WHERE item_id = ? AND embed_model = ? AND embedding IS NOT NULL')
-      .all(itemId, model) as { id: number; item_id: number; embedding: Buffer }[];
-    return rows.map((r) => ({ id: r.id, item_id: r.item_id, vector: bufferToVector(r.embedding) }));
+      .prepare('SELECT id, item_id, idx, embedding FROM chunks WHERE item_id = ? AND embed_model = ? AND embedding IS NOT NULL')
+      .all(itemId, model) as { id: number; item_id: number; idx: number; embedding: Buffer }[];
+    return rows.map((r) => ({ id: r.id, item_id: r.item_id, card: r.idx === CARD_IDX, vector: bufferToVector(r.embedding) }));
   }
 
   countForItem(itemId: number): number {

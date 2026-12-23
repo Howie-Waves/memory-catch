@@ -21,6 +21,8 @@ export interface HttpOptions {
   /** Origin of the local server, e.g. http://localhost:7749. Empty string = same origin. */
   baseUrl: string;
   fetch?: typeof fetch;
+  /** Sent with every request, e.g. how the browser extension introduces itself. */
+  headers?: () => Record<string, string> | Promise<Record<string, string>>;
 }
 
 export interface RequestInit2 {
@@ -63,7 +65,7 @@ export function createHttp(opts: HttpOptions): Http {
   const url = (path: string, query?: Record<string, unknown>) => `${baseUrl}${API_BASE}${path}${toQueryString(query)}`;
 
   async function raw(method: string, path: string, init: RequestInit2 = {}): Promise<Response> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(await opts.headers?.()) };
     let body = init.body;
     if (init.json !== undefined) {
       headers['content-type'] = 'application/json';

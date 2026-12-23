@@ -5,6 +5,7 @@
  *   node scripts/run.mjs [--demo] [--dev] <command> [args…]
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -36,10 +37,14 @@ if (hasProxy && env.NODE_USE_ENV_PROXY === undefined) {
 }
 if (flags.has('--dev')) env.MEMORY_CATCH_DEV = '1';
 if (flags.has('--demo')) {
+  const home = process.env.MEMORY_CATCH_HOME ?? join(root, '.demo-data');
+  // Search by meaning uses the real model if it is there already (`pnpm eval:search` downloads it), otherwise a
+  // stand-in that only compares words: trying the demo should not take a download.
+  const downloaded = existsSync(join(home, 'models/Xenova/multilingual-e5-small/onnx/model_quantized.onnx'));
   Object.assign(env, {
     MEMORY_CATCH_FAKE_LLM: '1',
-    MEMORY_CATCH_EMBEDDER: 'fake',
-    MEMORY_CATCH_HOME: process.env.MEMORY_CATCH_HOME ?? join(root, '.demo-data'),
+    MEMORY_CATCH_EMBEDDER: process.env.MEMORY_CATCH_EMBEDDER ?? (downloaded ? 'local' : 'fake'),
+    MEMORY_CATCH_HOME: home,
   });
 }
 

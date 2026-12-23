@@ -1,11 +1,6 @@
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium, expect, test, type BrowserContext, type Worker } from '@playwright/test';
+import { expect, test, type BrowserContext, type Worker } from '@playwright/test';
 import { SERVER, SITE } from '../env';
-
-const extensionPath = fileURLToPath(new URL('../../apps/extension/dist', import.meta.url));
+import { startBrowser } from '../extension';
 
 let context: BrowserContext;
 let worker: Worker;
@@ -28,16 +23,7 @@ const ready = (items: ItemSummary[]) =>
   items.filter((i) => i.processing.extract === 'done' && i.processing.enrich === 'done' && i.processing.embed === 'done');
 
 test.beforeAll(async () => {
-  context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'mc-e2e-')), {
-    channel: 'chromium',
-    headless: true,
-    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
-  });
-  worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  // point the extension at the test service
-  await worker.evaluate(async (url) => {
-    await (globalThis as any).memoryCatch.saveSettings({ serverUrl: url });
-  }, SERVER);
+  ({ context, worker } = await startBrowser());
 });
 
 test.afterAll(async () => {
@@ -81,7 +67,7 @@ test('catch a window of tabs, find them again by search and chat, and reopen one
   // 5. the library shows what was caught, and the web UI found the extension bridge
   const app = await context.newPage();
   await app.goto(SERVER);
-  await expect(app.getByRole('link', { name: /^(收纳标签页|Catch tabs)$/ })).toBeVisible(); // nav entry only shown when the bridge answered
+  await expect(app.getByRole('link', { name: '收纳标签页' })).toBeVisible(); // nav entry only shown when the bridge answered
   const bridgeInfo = await app.evaluate(
     () =>
       new Promise((resolve) => {
@@ -93,18 +79,18 @@ test('catch a window of tabs, find them again by search and chat, and reopen one
       }),
   );
   expect(bridgeInfo).toMatchObject({ ok: true, result: { serverUrl: SERVER, protocol: 1 } });
-  await expect(app.getByRole('link', { name: 'Native Sparse Attention explained' })).toBeVisible();
-  await expect(app.getByRole('link', { name: /Rust 异步编程入门/ })).toBeVisible();
+  await expect(app.getByRole('link', { name: 'Native Sparse Attention explained' }).first()).toBeVisible();
+  await expect(app.getByRole('link', { name: /Rust 异步编程入门/ }).first()).toBeVisible();
 
   // 6. keyword + semantic search, in English and Chinese
   await app.goto(`${SERVER}/search?q=${encodeURIComponent('sparse attention')}`);
-  await expect(app.getByRole('link', { name: 'Native Sparse Attention explained' })).toBeVisible();
+  await expect(app.getByRole('link', { name: 'Native Sparse Attention explained' }).first()).toBeVisible();
   await app.goto(`${SERVER}/search?q=${encodeURIComponent('异步运行时')}`);
-  await expect(app.getByRole('link', { name: /Rust 异步编程入门/ })).toBeVisible();
+  await expect(app.getByRole('link', { name: /Rust 异步编程入门/ }).first()).toBeVisible();
 
   // 7. ask in natural language; the answer cites the saved page
   await app.goto(`${SERVER}/chat`);
-  const composer = app.getByRole('textbox', { name: /问我任何关于你收藏的问题|Ask anything/ });
+  const composer = app.getByRole('textbox', { name: '问我任何关于你收藏的问题…' });
   await composer.fill('帮我找一下 webhook signature 的文档');
   await composer.press('Enter');
   await expect(app.getByRole('link', { name: 'Check the webhook signatures' }).first()).toBeVisible();
@@ -112,7 +98,7 @@ test('catch a window of tabs, find them again by search and chat, and reopen one
   // 8. ask to reopen it: the assistant proposes, the user confirms, the extension opens the tab
   await composer.fill('重新打开 webhook signature 的文档');
   await composer.press('Enter');
-  const openButton = app.getByRole('button', { name: /打开这 1 个页面|Open these 1 pages/ });
+  const openButton = app.getByRole('button', { name: '打开这个页面' });
   await expect(openButton).toBeVisible();
   await openButton.click();
   await expect.poll(() => context.pages().some((p) => p.url() === `${SITE}/docs.html`)).toBe(true);

@@ -1,5 +1,5 @@
 /**
- * Renders the Memory-Catch icon (a tab dropping into a tray) as PNGs using a tiny
+ * Renders the Memory-Catch icon (lines of text, one of them highlighted) as PNGs using a tiny
  * signed-distance rasteriser and a built-in PNG encoder — no image dependencies.
  * Usage: node scripts/make-icons.mjs
  */
@@ -8,8 +8,9 @@ import { deflateSync } from 'node:zlib';
 
 const OUT = new URL('../apps/extension/icons/', import.meta.url);
 const SIZES = [16, 32, 48, 128];
-const ACCENT = [79, 70, 229]; // indigo-600
-const WHITE = [255, 255, 255];
+const INK = [27, 27, 24];
+const PAPER = [255, 255, 255];
+const MARK = [255, 218, 51]; // the highlighter, a little stronger than on the page
 
 /** Signed distance to a rounded box centred at (cx, cy) with half extents (hx, hy) and radius r. */
 function roundedBox(x, y, cx, cy, hx, hy, r) {
@@ -18,29 +19,37 @@ function roundedBox(x, y, cx, cy, hx, hy, r) {
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
-/** Shape layers in unit coordinates, painted in order. */
-function sample(x, y) {
+/** Shape layers in unit coordinates, painted in order: [centre x, centre y, half width, half height, corner radius, colour]. */
+const LAYERS = [
+  [0.5, 0.5, 0.5, 0.5, 0.24, INK],
+  [0.5, 0.29, 0.27, 0.045, 0.045, PAPER],
+  [0.5, 0.52, 0.34, 0.12, 0.05, MARK],
+  [0.41, 0.75, 0.18, 0.045, 0.045, PAPER],
+];
+/** The same on the pixel grid of the smallest size, so that its lines stay crisp. */
+const SMALL = [
+  [8, 8, 8, 8, 3.5, INK],
+  [8, 4.5, 4, 0.5, 0, PAPER],
+  [8, 8, 5, 2, 0.8, MARK],
+  [7, 11.5, 3, 0.5, 0, PAPER],
+].map(([cx, cy, hx, hy, r, color]) => [cx / 16, cy / 16, hx / 16, hy / 16, r / 16, color]);
+
+function sample(layers, x, y) {
   let color = null;
-  if (roundedBox(x, y, 0.5, 0.5, 0.5, 0.5, 0.23) <= 0) color = ACCENT;
-  const tray = Math.min(
-    roundedBox(x, y, 0.5, 0.715, 0.27, 0.05, 0.04), // bottom
-    roundedBox(x, y, 0.27, 0.6, 0.045, 0.16, 0.04), // left wall
-    roundedBox(x, y, 0.73, 0.6, 0.045, 0.16, 0.04), // right wall
-  );
-  if (tray <= 0) color = WHITE;
-  if (roundedBox(x, y, 0.5, 0.36, 0.12, 0.12, 0.04) <= 0) color = WHITE; // the caught tab
+  for (const [cx, cy, hx, hy, r, paint] of layers) if (roundedBox(x, y, cx, cy, hx, hy, r) <= 0) color = paint;
   return color;
 }
 
 function render(size) {
-  const ss = 4; // 4x4 supersampling for anti-aliasing
+  const ss = 6; // 6x6 supersampling for anti-aliasing
+  const layers = size <= 16 ? SMALL : LAYERS;
   const pixels = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
       let r = 0, g = 0, b = 0, a = 0;
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
-          const c = sample((px + (sx + 0.5) / ss) / size, (py + (sy + 0.5) / ss) / size);
+          const c = sample(layers, (px + (sx + 0.5) / ss) / size, (py + (sy + 0.5) / ss) / size);
           if (!c) continue;
           r += c[0]; g += c[1]; b += c[2]; a += 1;
         }

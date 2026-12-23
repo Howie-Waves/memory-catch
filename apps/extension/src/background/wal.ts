@@ -38,4 +38,10 @@ export class Wal {
   async count(): Promise<number> {
     return (await this.list()).length;
   }
+
+  /** Lets go of the oldest entries of one source beyond the newest `keep`. */
+  async trim(source: SessionSource, keep: number): Promise<void> {
+    const entries = (await this.list()).filter((entry) => entry.source === source);
+    if (entries.length > keep) await this.storage.remove(entries.slice(0, entries.length - keep).map((entry) => PREFIX + entry.key));
+  }
 }

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { subscribeServerEvents } from '@memory-catch/client';
 import type { Health, ServerEvent, Stats } from '@memory-catch/contract';
 import { useApi } from './client';
-import { patchItemEverywhere, removeItemEverywhere } from './cache';
+import { patchItemEverywhere, removeItemsEverywhere } from './cache';
 import { qk } from './queryKeys';
 
 const ConnectionContext = createContext<boolean>(true);
@@ -37,11 +37,11 @@ export function ServerEventsProvider({ children, enabled = true }: { children: R
           invalidateSoon('stats', 'facets');
           break;
         case 'item.deleted':
-          removeItemEverywhere(client, event.id);
-          invalidateSoon('stats', 'facets');
+          removeItemsEverywhere(client, [event.id]);
+          invalidateSoon('stats', 'facets', 'topics', 'activity');
           break;
         case 'session.updated':
-          invalidateSoon('sessions', 'items', 'session', 'stats', 'facets');
+          invalidateSoon('sessions', 'items', 'session', 'stats', 'facets', 'activity', 'pageContext');
           break;
         case 'jobs.status':
           client.setQueryData<Stats>(qk.stats, (old) => (old ? { ...old, jobs: event.jobs } : old));
@@ -51,7 +51,13 @@ export function ServerEventsProvider({ children, enabled = true }: { children: R
           client.setQueryData<Stats>(qk.stats, (old) => (old ? { ...old, embedder: event.embedder } : old));
           break;
         case 'settings.changed':
-          invalidateSoon('settings', 'health', 'stats', 'items', 'sessions', 'facets');
+          invalidateSoon('settings', 'health', 'stats', 'items', 'sessions', 'facets', 'history');
+          break;
+        case 'topics.updated':
+          invalidateSoon('topics', 'stats');
+          break;
+        case 'extensions.changed':
+          invalidateSoon('extensions', 'stats');
           break;
       }
     };

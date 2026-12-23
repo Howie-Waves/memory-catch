@@ -10,6 +10,9 @@ export const ServerEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('jobs.status'), jobs: JobsStatus }),
   z.object({ type: z.literal('embedder.status'), embedder: EmbedderStatus }),
   z.object({ type: z.literal('settings.changed') }),
+  z.object({ type: z.literal('topics.updated') }),
+  /** A browser extension asked to connect, or was allowed or removed. */
+  z.object({ type: z.literal('extensions.changed') }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 export type ServerEventType = ServerEvent['type'];

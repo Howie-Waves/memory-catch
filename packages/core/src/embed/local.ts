@@ -1,6 +1,7 @@
 import type { EmbedderState, EmbedderStatus } from '@memory-catch/contract';
 import { errorMessage } from '../util/errors';
-import type { Embedder, EmbedKind } from './types';
+import { centresFor } from './centres';
+import type { Embedder, EmbedKind, LanguageCentres } from './types';
 
 interface FeatureExtractor {
   (texts: string[], options: { pooling: 'mean'; normalize: boolean }): Promise<{ data: Float32Array; dims: number[] }>;
@@ -20,12 +21,10 @@ export interface LocalEmbedderOptions {
 export class LocalEmbedder implements Embedder {
   readonly mode = 'local' as const;
   readonly id: string;
-  /**
-   * e5-family models compress cosine similarity into a narrow band. Measured with multilingual-e5-small:
-   * unrelated pairs 0.72–0.81, related pairs 0.83–0.90 (scripts/check-local-embedder.ts).
-   */
   readonly minSimilarity: number;
+  readonly strongSimilarity: number;
   readonly similarityWindow: number;
+  readonly centres: LanguageCentres | undefined;
   private extractor: Promise<FeatureExtractor> | null = null;
   private state: EmbedderState = 'idle';
   private progress: number | null = null;
@@ -37,11 +36,20 @@ export class LocalEmbedder implements Embedder {
     private readonly opts: LocalEmbedderOptions,
   ) {
     this.id = `local:${model}`;
-    const e5 = /e5/i.test(model);
-    // e5, calibrated on real saved pages (zh/en), with and without model summaries: questions with an answer
-    // scored ≥ 0.843 on the right page, questions without one ("红烧肉怎么做", "位置编码") ≤ 0.838
-    this.minSimilarity = e5 ? 0.84 : 0.35;
-    this.similarityWindow = e5 ? 0.045 : 0.12;
+    this.centres = centresFor(model);
+    if (this.centres) {
+      // relative to the language centres (`pnpm eval:search`): the right page nearly always scores ≥ 0.24, also
+      // across languages; when the library has nothing on the subject, the best page scores ≤ 0.22
+      this.minSimilarity = 0.23;
+      this.strongSimilarity = 0.5;
+      this.similarityWindow = 0.25;
+    } else {
+      // e5-family models compress plain cosine similarity into a narrow band (unrelated 0.72–0.83)
+      const e5 = /e5/i.test(model);
+      this.minSimilarity = e5 ? 0.84 : 0.35;
+      this.strongSimilarity = e5 ? 0.9 : 0.62;
+      this.similarityWindow = e5 ? 0.045 : 0.14;
+    }
   }
 
   status(): EmbedderStatus {

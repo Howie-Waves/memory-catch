@@ -1,5 +1,11 @@
 import {
   ActionParams,
+  ActivityQuery,
+  ActivityResponse,
+  AnswerPairingRequest,
+  Backup,
+  BackupParams,
+  BackupsResponse,
   BulkItemsRequest,
   BulkItemsResponse,
   CaptureRequest,
@@ -10,12 +16,20 @@ import {
   ConversationDetail,
   ConversationList,
   ConversationParams,
+  ConversationSummary,
   ExportDocument,
+  ExtensionParams,
   Facets,
+  ForgetHistoryRequest,
+  ForgetHistoryResponse,
   Health,
   IdParams,
+  ImportLinksRequest,
+  ImportResult,
   ItemDetail,
   ItemSummary,
+  ListHistoryQuery,
+  ListHistoryResponse,
   ListItemsQuery,
   ListItemsResponse,
   ListModelsRequest,
@@ -24,15 +38,28 @@ import {
   ListSessionsResponse,
   MAX_PDF_BYTES,
   OkResponse,
+  PageContextRequest,
+  PageContextResponse,
+  PairingStatus,
+  PatchConversationRequest,
   PatchItemRequest,
   PatchSessionRequest,
+  PatchTopicRequest,
   ReindexResponse,
+  RelatedQuery,
+  RelatedResponse,
+  RestoreBackupRequest,
+  ResurfaceQuery,
+  ResurfaceResponse,
+  SaveHistoryRequest,
   SearchQuery,
   SearchResponse,
   SessionDetail,
   Settings,
   SettingsUpdate,
   Stats,
+  TopicDetail,
+  TopicsResponse,
   UsageReport,
   TestLlmRequest,
   TestLlmResponse,
@@ -43,11 +70,13 @@ import {
   type ChatEvent,
   type ServerEvent,
 } from '@memory-catch/contract';
-import { AppError, errorMessage, type Core } from '@memory-catch/core';
+import { AppError, assertExportFile, errorMessage, type Core } from '@memory-catch/core';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
-import { jsonBody, paramsOf, queryOf, respond } from '../http/validate';
+import { jsonBody, paramsOf, queryOf, rawJson, respond } from '../http/validate';
+
+const MB = 1024 * 1024;
 
 export interface ApiOptions {
   version: string;
@@ -98,12 +127,15 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   );
 
   // ---- captures -----------------------------------------------------------
-  api.post('/captures', bodyLimit({ maxSize: 64 * 1024 * 1024 }), async (c) =>
+  api.post('/captures', bodyLimit({ maxSize: 64 * MB }), async (c) =>
     respond(c, CaptureResponse, core.capture.capture(await jsonBody(c, CaptureRequest))),
   );
-  api.post('/history/sync', bodyLimit({ maxSize: 8 * 1024 * 1024 }), async (c) =>
+  api.post('/history/sync', bodyLimit({ maxSize: 8 * MB }), async (c) =>
     respond(c, HistorySyncResponse, core.history.sync(await jsonBody(c, HistorySyncRequest))),
   );
+  api.get('/history', (c) => respond(c, ListHistoryResponse, core.history.list(queryOf(c, ListHistoryQuery))));
+  api.post('/history/save', async (c) => respond(c, CaptureResponse, core.history.save(await jsonBody(c, SaveHistoryRequest))));
+  api.post('/history/forget', async (c) => respond(c, ForgetHistoryResponse, core.history.forget(await jsonBody(c, ForgetHistoryRequest))));
   api.put(
     '/items/:id/pdf',
     bodyLimit({
@@ -133,6 +165,23 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   api.get('/facets', (c) => respond(c, Facets, core.items.facets()));
   api.get('/search', async (c) => respond(c, SearchResponse, await core.search.search(queryOf(c, SearchQuery))));
 
+  // ---- insights -----------------------------------------------------------
+  api.get('/activity', (c) => respond(c, ActivityResponse, core.insights.activity(queryOf(c, ActivityQuery))));
+  api.get('/items/:id/related', (c) => respond(c, RelatedResponse, core.insights.related(paramsOf(c, IdParams).id, queryOf(c, RelatedQuery))));
+  api.post('/page-context', async (c) => respond(c, PageContextResponse, await core.insights.pageContext(await jsonBody(c, PageContextRequest))));
+  api.get('/resurface', (c) => respond(c, ResurfaceResponse, core.insights.resurface(queryOf(c, ResurfaceQuery))));
+  api.post('/items/:id/snooze', (c) => {
+    core.insights.snooze(paramsOf(c, IdParams).id);
+    return respond(c, OkResponse, { ok: true });
+  });
+  api.get('/topics', (c) => respond(c, TopicsResponse, core.topics.list()));
+  api.post('/topics/refresh', async (c) => {
+    await core.topics.regroup();
+    return respond(c, TopicsResponse, core.topics.list());
+  });
+  api.get('/topics/:id', (c) => respond(c, TopicDetail, core.topics.get(paramsOf(c, IdParams).id)));
+  api.patch('/topics/:id', async (c) => respond(c, TopicDetail, core.topics.rename(paramsOf(c, IdParams).id, await jsonBody(c, PatchTopicRequest))));
+
   // ---- sessions -----------------------------------------------------------
   api.get('/sessions', (c) => respond(c, ListSessionsResponse, core.sessions.list(queryOf(c, ListSessionsQuery))));
   api.get('/sessions/:id', (c) => respond(c, SessionDetail, core.sessions.get(paramsOf(c, IdParams).id)));
@@ -161,6 +210,9 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   });
   api.get('/conversations', (c) => respond(c, ConversationList, core.chat.list()));
   api.get('/conversations/:id', (c) => respond(c, ConversationDetail, core.chat.get(paramsOf(c, ConversationParams).id)));
+  api.patch('/conversations/:id', async (c) =>
+    respond(c, ConversationSummary, core.chat.rename(paramsOf(c, ConversationParams).id, await jsonBody(c, PatchConversationRequest))),
+  );
   api.delete('/conversations/:id', (c) => {
     core.chat.delete(paramsOf(c, ConversationParams).id);
     return respond(c, OkResponse, { ok: true });
@@ -198,12 +250,33 @@ export function createApiRoutes(core: Core, opts: ApiOptions): Hono {
   api.post('/settings/reindex', (c) => respond(c, ReindexResponse, { queued: core.embeddings.reindexMissing(true) }));
   api.post('/settings/reprocess-all', (c) => respond(c, ReindexResponse, { queued: core.reprocessAll() }));
 
+  // ---- browser extensions ---------------------------------------------------
+  api.get('/extensions', (c) => respond(c, PairingStatus, core.pairing.status()));
+  api.post('/extensions/:id', async (c) =>
+    respond(c, PairingStatus, core.pairing.answer(paramsOf(c, ExtensionParams).id, (await jsonBody(c, AnswerPairingRequest)).allow)),
+  );
+  api.delete('/extensions/:id', (c) => respond(c, PairingStatus, core.pairing.remove(paramsOf(c, ExtensionParams).id)));
+
   // ---- data ---------------------------------------------------------------
   api.get('/export', (c) => {
     const doc = core.data.export();
     ExportDocument.parse(doc);
     c.header('Content-Disposition', `attachment; filename="memory-catch-export-${doc.exportedAt.slice(0, 10)}.json"`);
     return c.json(doc);
+  });
+  api.post('/import', bodyLimit({ maxSize: 400 * MB, onError: (c) => c.json({ error: { code: 'payload_too_large', message: '文件太大（上限 400MB）' } }, 413) }), async (c) => {
+    const file = await rawJson(c);
+    assertExportFile(file);
+    return respond(c, ImportResult, core.imports.importDocument(file));
+  });
+  api.post('/import/links', bodyLimit({ maxSize: 64 * MB }), async (c) => respond(c, ImportResult, core.imports.importLinks(await jsonBody(c, ImportLinksRequest))));
+  api.get('/backups', (c) => respond(c, BackupsResponse, core.backups.list()));
+  api.post('/backups', async (c) => respond(c, Backup, await core.backups.create()));
+  api.post('/backups/:name/restore', async (c) => {
+    const { name } = paramsOf(c, BackupParams);
+    await jsonBody(c, RestoreBackupRequest);
+    await core.backups.restore(name);
+    return respond(c, OkResponse, { ok: true });
   });
   api.post('/danger/wipe', async (c) => {
     await jsonBody(c, WipeRequest);

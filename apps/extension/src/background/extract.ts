@@ -8,6 +8,7 @@ export type ExtractorResult =
       kind: 'html';
       title: string;
       text: string;
+      format: 'plain' | 'markdown';
       byline?: string;
       excerpt?: string;
       lang?: string;
@@ -74,6 +75,7 @@ export async function extractTabContent(
       content: {
         kind: 'html',
         text: result.text,
+        format: result.format,
         title: result.title || undefined,
         byline: result.byline,
         excerpt: result.excerpt?.slice(0, 5000),

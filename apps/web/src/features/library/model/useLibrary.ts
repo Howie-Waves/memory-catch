@@ -1,54 +1,70 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ITEM_KINDS, type ItemFiltersInput, type ItemKind, type ItemSummary } from '@memory-catch/contract';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { ITEM_KINDS } from '@memory-catch/contract/constants';
+import type { ItemFiltersInput, ItemKind, ItemOrigin } from '@memory-catch/contract';
 import { useApi } from '../../../shared/api/client';
-import { patchItemEverywhere, removeItemEverywhere } from '../../../shared/api/cache';
 import { qk } from '../../../shared/api/queryKeys';
+
+export const PERIODS = { today: 0, week: 6, month: 29, quarter: 89 } as const;
+export type Period = keyof typeof PERIODS;
+export const ORIGINS = ['manual', 'auto', 'import'] as const satisfies readonly ItemOrigin[];
+export type LibraryView = 'days' | 'sessions';
 
 export interface LibraryFilters {
   kind?: ItemKind;
   tag?: string;
   domain?: string;
+  origin?: ItemOrigin;
+  when?: Period;
   archived: boolean;
 }
 
-/** Library filters live in the URL so views are shareable and survive reloads. */
+const oneOf = <T extends string>(value: string | null, allowed: readonly T[]): T | undefined => allowed.find((entry) => entry === value);
+
+/** Library filters live in the URL, so a view can be bookmarked and survives a reload. */
 export function useLibraryFilters() {
   const [params, setParams] = useSearchParams();
-  const filters = useMemo<LibraryFilters>(() => {
-    const kind = params.get('kind');
-    return {
-      kind: kind && (ITEM_KINDS as readonly string[]).includes(kind) ? (kind as ItemKind) : undefined,
+  const filters = useMemo<LibraryFilters>(
+    () => ({
+      kind: oneOf(params.get('kind'), ITEM_KINDS),
       tag: params.get('tag') ?? undefined,
       domain: params.get('domain') ?? undefined,
+      origin: oneOf(params.get('origin'), ORIGINS),
+      when: oneOf(params.get('when'), Object.keys(PERIODS) as Period[]),
       archived: params.get('status') === 'archived',
-    };
-  }, [params]);
+    }),
+    [params],
+  );
+  const view: LibraryView = params.get('view') === 'sessions' ? 'sessions' : 'days';
 
-  const setFilter = useCallback(
-    (patch: Partial<LibraryFilters>) => {
-      const next = { ...filters, ...patch };
+  const update = useCallback(
+    (next: LibraryFilters, nextView: LibraryView) => {
       const search = new URLSearchParams();
-      if (next.kind) search.set('kind', next.kind);
-      if (next.tag) search.set('tag', next.tag);
-      if (next.domain) search.set('domain', next.domain);
+      if (nextView === 'sessions') search.set('view', 'sessions');
+      for (const key of ['kind', 'tag', 'domain', 'origin', 'when'] as const) if (next[key]) search.set(key, next[key]);
       if (next.archived) search.set('status', 'archived');
       setParams(search, { replace: true });
     },
-    [filters, setParams],
+    [setParams],
   );
+  // batches have no filters of their own: filtering always shows single pages
+  const setFilter = useCallback((patch: Partial<LibraryFilters>) => update({ ...filters, ...patch }, 'days'), [filters, update]);
+  const setView = useCallback((next: LibraryView) => update(next === 'sessions' ? { archived: false } : filters, next), [filters, update]);
+  const clear = useCallback(() => update({ archived: false }, 'days'), [update]);
 
-  const active = Boolean(filters.kind || filters.tag || filters.domain || filters.archived);
-  const clear = useCallback(() => setParams(new URLSearchParams(), { replace: true }), [setParams]);
-  return { filters, setFilter, active, clear };
+  const active = Boolean(filters.kind || filters.tag || filters.domain || filters.origin || filters.when || filters.archived);
+  return { filters, setFilter, active, clear, view, setView };
 }
 
-export function toItemFilters(filters: LibraryFilters): ItemFiltersInput {
+export function toItemFilters(filters: LibraryFilters, now = new Date()): ItemFiltersInput {
+  const from = filters.when && new Date(now.getFullYear(), now.getMonth(), now.getDate() - PERIODS[filters.when]);
   return {
     kind: filters.kind ? [filters.kind] : undefined,
     tag: filters.tag ? [filters.tag] : undefined,
     domain: filters.domain,
+    origin: filters.origin ? [filters.origin] : undefined,
+    from: from?.toISOString(),
     status: filters.archived ? 'archived' : 'active',
   };
 }
@@ -63,53 +79,21 @@ export function useSessionsFeed(enabled = true) {
   const api = useApi();
   return useInfiniteQuery({
     queryKey: [...qk.sessionsRoot, 'feed'],
-    queryFn: ({ pageParam }) => api.listSessions({ cursor: pageParam, limit: 8, previewSize: 30 }),
+    queryFn: ({ pageParam }) => api.listSessions({ cursor: pageParam, limit: 10, previewSize: 6 }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled,
   });
 }
 
-/** Flat item list for filtered views. */
-export function useItemsFeed(filters: ItemFiltersInput, enabled = true) {
+/** Saved pages, the most recently read first. */
+export function useItemsFeed(filters: ItemFiltersInput, { enabled = true, limit = 40 }: { enabled?: boolean; limit?: number } = {}) {
   const api = useApi();
   return useInfiniteQuery({
-    queryKey: qk.items(filters),
-    queryFn: ({ pageParam }) => api.listItems({ ...filters, cursor: pageParam, limit: 30 }),
+    queryKey: qk.items({ ...filters, limit }),
+    queryFn: ({ pageParam }) => api.listItems({ ...filters, cursor: pageParam, limit }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled,
   });
-}
-
-/** Archive / delete / reprocess with optimistic cache updates. */
-export function useItemActions() {
-  const api = useApi();
-  const client = useQueryClient();
-  const refreshCounts = () => {
-    void client.invalidateQueries({ queryKey: qk.stats });
-    void client.invalidateQueries({ queryKey: qk.facets });
-  };
-
-  const setArchived = useMutation({
-    mutationFn: ({ item, archived }: { item: ItemSummary; archived: boolean }) =>
-      api.patchItem(item.id, { status: archived ? 'archived' : 'active' }),
-    onSuccess: (detail) => {
-      patchItemEverywhere(client, detail);
-      void client.invalidateQueries({ queryKey: qk.itemsRoot });
-      refreshCounts();
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (item: ItemSummary) => api.deleteItem(item.id),
-    onSuccess: (_res, item) => {
-      removeItemEverywhere(client, item.id);
-      refreshCounts();
-    },
-  });
-  const reprocess = useMutation({
-    mutationFn: (item: ItemSummary) => api.reprocessItem(item.id),
-    onSuccess: (summary) => patchItemEverywhere(client, summary),
-  });
-  return { setArchived, remove, reprocess };
 }

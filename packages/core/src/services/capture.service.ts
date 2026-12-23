@@ -8,14 +8,17 @@ import {
   type ContentSource,
   type ItemMeta,
   type ItemSummary,
+  type TextFormat,
 } from '@memory-catch/contract';
 import { cleanTitle, guessKind, isPlaceholderTitle, titleFromUrl } from '../capture/heuristics';
 import type { CoreContext } from '../context';
 import { extractPdf, looksLikePdf } from '../extract/pdf';
+import { LOW_PRIORITY } from '../jobs/types';
 import type { ItemPatch } from '../repo/items.repo';
 import { parseJson, type ItemSummaryRow } from '../repo/rows';
 import { badRequest, notFound } from '../util/errors';
-import { normalizeWhitespace, sha1, wordCount } from '../util/text';
+import { normalizeText, plainText, wordsKey } from '../text/structure';
+import { sha1, wordCount } from '../util/text';
 import { isCapturableUrl, normalizeUrl } from '../url/normalize';
 
 /** Delay before the server downloads a PDF itself, giving the extension time to upload its copy. */
@@ -28,6 +31,7 @@ const MAX_FAVICON_CHARS = 20_000;
 
 interface PreparedContent {
   text: string | null;
+  format: TextFormat;
   textHash: string | null;
   truncated: boolean;
   source: ContentSource;
@@ -41,6 +45,8 @@ interface PreparedContent {
 
 export interface ExtractedText {
   text: string;
+  /** Default: plain paragraphs. */
+  format?: TextFormat;
   source: ContentSource;
   title?: string;
   lang?: string;
@@ -73,8 +79,8 @@ function cleanFavicon(url: string | undefined): string | null {
 export class CaptureService {
   constructor(
     private readonly ctx: CoreContext,
-    /** Settings for pages remembered automatically (excluded sites); omitted in narrow unit tests. */
-    private readonly captureSettings: () => { excludedDomains: readonly string[] } = () => ({ excludedDomains: [] }),
+    /** Settings for pages remembered automatically (excluded sites, a pause); omitted in narrow unit tests. */
+    private readonly captureSettings: () => { excludedDomains: readonly string[]; pausedUntil?: string | null } = () => ({ excludedDomains: [] }),
   ) {}
 
   /** Stores a batch of tabs in one transaction. Safe to retry with the same clientSessionKey. */
@@ -116,8 +122,10 @@ export class CaptureService {
     if (this.isSelf(tab.url)) {
       return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'self' };
     }
-    if (auto && isAutoExcluded(tab.url, this.captureSettings().excludedDomains)) {
-      return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'excluded' };
+    if (auto) {
+      const { excludedDomains, pausedUntil } = this.captureSettings();
+      if (pausedUntil) return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'paused' };
+      if (isAutoExcluded(tab.url, excludedDomains)) return { index, itemId: null, status: 'skipped', needsPdfUpload: false, reason: 'excluded' };
     }
     const { repos } = this.ctx;
     const { urlKey, domain } = normalizeUrl(tab.url);
@@ -128,6 +136,9 @@ export class CaptureService {
       if (existing.origin === 'auto' && repos.captures.insertIfAbsent(existing.id, sessionId, now, tab.tabMeta)) {
         repos.items.update(existing.id, { last_captured_at: now, last_session_id: sessionId, updated_at: now });
         touched.add(existing.id);
+      }
+      if (existing.text_format === 'plain' && prepared.format !== 'plain' && prepared.text && this.sameWords(existing, prepared.text, prepared.textHash)) {
+        repos.items.update(existing.id, this.addStructure(existing, prepared));
       }
       return { index, itemId: existing.id, status: 'updated', needsPdfUpload: false };
     }
@@ -147,7 +158,7 @@ export class CaptureService {
     const content = tab.content;
     const max = this.ctx.config.maxTextChars;
     if (content.kind === 'html') {
-      const normalized = normalizeWhitespace(content.text);
+      const normalized = normalizeText(content.text, content.format);
       const text = normalized.slice(0, max);
       const meta = mergeMeta(
         compactMeta({
@@ -160,6 +171,7 @@ export class CaptureService {
       );
       return {
         text: text || null,
+        format: content.format,
         textHash: text ? sha1(text) : null,
         truncated: normalized.length > max,
         source: 'extension',
@@ -171,7 +183,7 @@ export class CaptureService {
         title: content.title,
       };
     }
-    const base = { text: null, textHash: null, truncated: false, meta: {}, lang: null, extractState: 'pending' as const };
+    const base = { text: null, format: 'plain' as const, textHash: null, truncated: false, meta: {}, lang: null, extractState: 'pending' as const };
     if (content.kind === 'pdf') return { ...base, source: 'pdf', needsPdf: true, needsFetch: false };
     return { ...base, source: 'server_fetch', needsPdf: false, needsFetch: true };
   }
@@ -202,9 +214,10 @@ export class CaptureService {
       lang: prepared.lang,
       meta: JSON.stringify(prepared.meta),
       text: prepared.text,
+      text_format: prepared.format,
       text_hash: prepared.textHash,
       text_truncated: prepared.truncated ? 1 : 0,
-      word_count: prepared.text ? wordCount(prepared.text) : 0,
+      word_count: prepared.text ? wordCount(plainText(prepared.text, prepared.format)) : 0,
       content_source: prepared.source,
       note: tab.note?.trim() || null,
       status: 'active',
@@ -247,8 +260,8 @@ export class CaptureService {
     const favicon = cleanFavicon(tab.favIconUrl);
     if (favicon) patch.favicon_url = favicon;
     if (existing.status === 'archived') patch.status = 'active';
-    // a page remembered automatically and now saved on purpose: it becomes a regular saved item
-    const promoted = existing.origin === 'auto';
+    // a page remembered automatically (or imported) and now saved on purpose: it becomes a regular saved item
+    const promoted = existing.origin !== 'manual';
     if (promoted) patch.origin = 'manual';
     if (tab.note?.trim()) {
       patch.note = existing.note ? `${existing.note}\n${tab.note.trim()}` : tab.note.trim();
@@ -261,13 +274,16 @@ export class CaptureService {
     if (keepPdfText) {
       patch.meta = JSON.stringify(mergeMeta(prepared.meta, parseJson<ItemMeta>(existing.meta, {})));
       if (!existing.lang && prepared.lang) patch.lang = prepared.lang;
-    } else if (prepared.text && prepared.textHash !== existing.text_hash) {
+    } else if (prepared.text && this.sameWords(existing, prepared.text, prepared.textHash)) {
+      Object.assign(patch, this.addStructure(existing, prepared));
+    } else if (prepared.text) {
       textChanged = true;
       Object.assign(patch, {
         text: prepared.text,
+        text_format: prepared.format,
         text_hash: prepared.textHash,
         text_truncated: prepared.truncated ? 1 : 0,
-        word_count: wordCount(prepared.text),
+        word_count: wordCount(plainText(prepared.text, prepared.format)),
         content_source: prepared.source,
         extract_state: 'done',
         enrich_state: 'pending',
@@ -303,6 +319,28 @@ export class CaptureService {
     if (pdfJoinsPage) this.ctx.scheduler.schedule('extract', { itemId: id, payload: { mode: 'pdf_fulltext', url: tab.url }, delayMs: PDF_UPLOAD_GRACE_MS });
     else this.scheduleFullPaper(id);
     return id;
+  }
+
+  /** The page still says what it said when it was saved. */
+  private sameWords(existing: ItemSummaryRow, text: string, hash: string | null): boolean {
+    if (!existing.text_hash) return false;
+    if (existing.text_hash === hash) return true;
+    const saved = this.ctx.repos.items.getRow(existing.id)?.text;
+    return Boolean(saved) && wordsKey(saved!) === wordsKey(text);
+  }
+
+  /**
+   * A page saved by an earlier version as plain paragraphs is seen again: its text gets its headings, lists and code
+   * back. The words are the same, so neither the model nor the index has to look at it again.
+   */
+  private addStructure(existing: ItemSummaryRow, prepared: Pick<PreparedContent, 'text' | 'format' | 'textHash'>): ItemPatch {
+    if (existing.text_format !== 'plain' || prepared.format === 'plain') return {};
+    return {
+      text: prepared.text,
+      text_format: prepared.format,
+      text_hash: prepared.textHash,
+      ...(existing.enriched_hash === existing.text_hash ? { enriched_hash: prepared.textHash } : {}),
+    };
   }
 
   /** Papers saved from their landing page get the full text of the PDF the page links to. */
@@ -351,14 +389,16 @@ export class CaptureService {
     const row = repos.items.getSummaryRow(itemId);
     if (!row) return;
     const max = this.ctx.config.maxTextChars;
-    const normalized = normalizeWhitespace(extracted.text);
+    const format = extracted.format ?? 'plain';
+    const normalized = normalizeText(extracted.text, format);
     const text = normalized.slice(0, max);
     const hash = text ? sha1(text) : null;
     const patch: ItemPatch = {
       text: text || null,
+      text_format: format,
       text_hash: hash,
       text_truncated: normalized.length > max ? 1 : 0,
-      word_count: text ? wordCount(text) : 0,
+      word_count: text ? wordCount(plainText(text, format)) : 0,
       content_source: extracted.source,
       extract_state: 'done',
       last_error: null,
@@ -377,8 +417,10 @@ export class CaptureService {
     repos.items.syncFts(itemId);
     repos.jobs.cancelQueued('extract', itemId);
     if (changed) {
-      scheduler.schedule('enrich', { itemId });
-      scheduler.schedule('embed', { itemId });
+      // thousands of imported pages must not keep the page just saved waiting
+      const priority = row.origin === 'import' ? LOW_PRIORITY : undefined;
+      scheduler.schedule('enrich', { itemId, priority });
+      scheduler.schedule('embed', { itemId, priority });
     }
     this.emitItems([itemId]);
   }

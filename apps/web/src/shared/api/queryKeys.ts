@@ -1,4 +1,4 @@
-import type { ItemFiltersInput } from '@memory-catch/contract';
+import type { ItemFiltersInput, ListHistoryQueryInput } from '@memory-catch/contract';
 
 /** Every TanStack Query key in one place, so cache updates stay consistent. */
 export const qk = {
@@ -7,13 +7,27 @@ export const qk = {
   facets: ['facets'] as const,
   settings: ['settings'] as const,
   usage: ['usage'] as const,
+  extensions: ['extensions'] as const,
+  backups: ['backups'] as const,
   itemsRoot: ['items'] as const,
-  items: (filters: ItemFiltersInput) => ['items', filters] as const,
+  items: (filters: ItemFiltersInput & { limit?: number }) => ['items', filters] as const,
   item: (id: number) => ['item', id] as const,
+  relatedRoot: ['related'] as const,
+  related: (id: number) => ['related', id] as const,
   sessionsRoot: ['sessions'] as const,
+  sessionRoot: ['session'] as const,
   session: (id: number) => ['session', id] as const,
   searchRoot: ['search'] as const,
-  search: (q: string, filters: ItemFiltersInput) => ['search', q, filters] as const,
+  search: (q: string, options: ItemFiltersInput & { literal?: boolean; limit?: number }) => ['search', q, options] as const,
+  historyRoot: ['history'] as const,
+  history: (filters: ListHistoryQueryInput) => ['history', filters] as const,
+  topicsRoot: ['topics'] as const,
+  topics: ['topics', 'list'] as const,
+  topic: (id: number) => ['topics', 'detail', id] as const,
+  activity: (days: number) => ['activity', days] as const,
+  resurface: ['resurface'] as const,
+  pageContextRoot: ['pageContext'] as const,
+  pageContext: (url: string) => ['pageContext', url] as const,
   conversations: ['conversations'] as const,
   conversation: (id: string) => ['conversation', id] as const,
 };

@@ -21,18 +21,25 @@ export type OpenTab = z.infer<typeof OpenTab>;
 export const ChatSurface = z.enum(['app', 'sidepanel']);
 export type ChatSurface = z.infer<typeof ChatSurface>;
 
+/** What a conversation is about when it was started from a page or a topic ("ask about this page"). */
+export const ChatFocus = z.object({ type: z.enum(['item', 'topic']), id: z.number().int() });
+export type ChatFocus = z.infer<typeof ChatFocus>;
+
 export const ChatContext = z.object({
   surface: ChatSurface.default('app'),
   timezone: z.string().max(64).optional(),
   openTabs: z.array(OpenTab).max(500).optional(),
   /** Whether the browser extension answered: without it nothing is remembered and tabs cannot be read. */
   extension: z.enum(['connected', 'missing']).optional(),
+  focus: ChatFocus.optional(),
 });
 export type ChatContext = z.infer<typeof ChatContext>;
 
 export const ChatRequest = z.object({
   conversationId: z.string().max(100).optional(),
   message: z.string().trim().min(1).max(4000),
+  /** Answers the last question again: it and its answer are replaced by this turn. */
+  retry: z.boolean().optional(),
   context: ChatContext.optional(),
 });
 export type ChatRequest = z.infer<typeof ChatRequest>;
@@ -127,6 +134,7 @@ export const ConversationSummary = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   messageCount: z.number().int(),
+  focus: ChatFocus.extend({ title: z.string() }).nullable(),
 });
 export type ConversationSummary = z.infer<typeof ConversationSummary>;
 
@@ -137,6 +145,9 @@ export const ConversationDetail = ConversationSummary.extend({
   messages: z.array(UIMessage),
 });
 export type ConversationDetail = z.infer<typeof ConversationDetail>;
+
+export const PatchConversationRequest = z.object({ title: z.string().trim().min(1).max(120) });
+export type PatchConversationRequest = z.infer<typeof PatchConversationRequest>;
 
 export const ActionResultRequest = z.object({
   state: z.enum(['done', 'dismissed']),

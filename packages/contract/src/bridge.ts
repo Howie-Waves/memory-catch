@@ -52,9 +52,29 @@ export type OpenUrlsParams = z.infer<typeof OpenUrlsParams>;
 export const OpenUrlsResult = z.object({ opened: z.number().int() });
 export type OpenUrlsResult = z.infer<typeof OpenUrlsResult>;
 
+/** What Memory-Catch is doing with the page in front of the user. */
+export const PageWatchState = z.enum([
+  /** Saved: closing the tab is safe. */
+  'remembered',
+  /** Being read; saved after `secondsLeft`. */
+  'reading',
+  /** On the "never record" list, a local address or a search page. */
+  'excluded',
+  /** Recording is paused or switched off. */
+  'off',
+  /** Not a web page (browser settings, a file …) or an incognito window. */
+  'unsupported',
+]);
+export type PageWatchState = z.infer<typeof PageWatchState>;
+
+export const GetActiveTabParams = z.object({});
+export const GetActiveTabResult = z.object({ tab: OpenTab.nullable(), state: PageWatchState, secondsLeft: z.number().nullable() });
+export type GetActiveTabResult = z.infer<typeof GetActiveTabResult>;
+
 export const BridgeMethods = {
   getInfo: { params: GetInfoParams, result: GetInfoResult },
   getOpenTabs: { params: GetOpenTabsParams, result: GetOpenTabsResult },
+  getActiveTab: { params: GetActiveTabParams, result: GetActiveTabResult },
   catchTabs: { params: CatchTabsParams, result: CatchTabsResult },
   openUrls: { params: OpenUrlsParams, result: OpenUrlsResult },
 } as const;
@@ -66,7 +86,7 @@ export type BridgeResult<M extends BridgeMethod> = z.infer<(typeof BridgeMethods
 export const BridgeRequest = z.object({
   source: z.literal(BRIDGE_WEB_SOURCE),
   id: z.string().max(100),
-  method: z.enum(['getInfo', 'getOpenTabs', 'catchTabs', 'openUrls']),
+  method: z.enum(['getInfo', 'getOpenTabs', 'getActiveTab', 'catchTabs', 'openUrls']),
   params: z.unknown(),
 });
 export type BridgeRequest = z.infer<typeof BridgeRequest>;
@@ -89,6 +109,11 @@ export const BridgeHello = z.object({
   protocol: z.number().int(),
 });
 export type BridgeHello = z.infer<typeof BridgeHello>;
+
+/** Pushed by the extension: the user switched to another tab or page (side panel only). */
+export const BridgeEvent = z.object({ source: z.literal(BRIDGE_EXT_SOURCE), type: z.literal('event'), name: z.enum(['activeTabChanged']) });
+export type BridgeEvent = z.infer<typeof BridgeEvent>;
+export type BridgeEventName = BridgeEvent['name'];
 
 /** Sent by the web UI to ask the extension to (re-)announce itself. */
 export const BridgePing = z.object({ source: z.literal(BRIDGE_WEB_SOURCE), type: z.literal('ping') });

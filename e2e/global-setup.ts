@@ -52,7 +52,7 @@ export default async function globalSetup() {
   for (const required of ['apps/server/dist/server.mjs', 'apps/web/dist/index.html', 'apps/extension/dist/manifest.json']) {
     if (!existsSync(join(root, required))) throw new Error(`${required} is missing — run "pnpm build" first (pnpm test:e2e does this).`);
   }
-  const home = join(root, 'e2e/.tmp/home');
+  const home = join(root, `e2e/.tmp/home-${SERVER_PORT}`);
   rmSync(home, { recursive: true, force: true });
   mkdirSync(home, { recursive: true });
 

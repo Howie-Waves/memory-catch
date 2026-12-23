@@ -9,7 +9,7 @@ export function createEmbedder(config: EmbeddingConfig, local: LocalEmbedderOpti
     case 'off':
       return null;
     case 'fake':
-      return new FakeEmbedder();
+      return new FakeEmbedder(1024); // with fewer places, unrelated words often share one, and topics get mixed up
     case 'openai':
       return config.openai ? new OpenAiEmbedder(config.openai) : null;
     case 'local':

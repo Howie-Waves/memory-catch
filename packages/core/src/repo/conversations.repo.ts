@@ -6,8 +6,12 @@ export class ConversationsRepo {
 
   create(row: ConversationRow): void {
     this.db
-      .prepare('INSERT INTO conversations (id, title, tabs_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run(row.id, row.title, row.tabs_hash, row.created_at, row.updated_at);
+      .prepare('INSERT INTO conversations (id, title, tabs_hash, focus, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(row.id, row.title, row.tabs_hash, row.focus, row.created_at, row.updated_at);
+  }
+
+  rename(id: string, title: string): boolean {
+    return this.db.prepare('UPDATE conversations SET title = ? WHERE id = ?').run(title, id).changes > 0;
   }
 
   get(id: string): ConversationRow | undefined {
@@ -59,6 +63,10 @@ export class ConversationsRepo {
     }
     if (!sets.length) return;
     this.db.prepare(`UPDATE messages SET ${sets.join(', ')} WHERE id = ?`).run(...params, id);
+  }
+
+  deleteMessages(ids: string[]): void {
+    this.db.prepare('DELETE FROM messages WHERE id IN (SELECT value FROM json_each(?))').run(JSON.stringify(ids));
   }
 
   messages(conversationId: string): MessageRow[] {

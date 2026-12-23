@@ -48,6 +48,11 @@ export const Stats = z.object({
   jobs: JobsStatus,
   llmConfigured: z.boolean(),
   embedder: EmbedderStatus,
+  /** Pages in the browsing-history mirror. */
+  history: z.number().int(),
+  topics: z.number().int(),
+  /** When the browser extension last talked to the service. */
+  extensionSeenAt: z.string().nullable(),
 });
 export type Stats = z.infer<typeof Stats>;
 
