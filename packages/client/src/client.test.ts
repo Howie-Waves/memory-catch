@@ -63,6 +63,7 @@ const item = (id: number): ItemSummary => ({
   captureCount: 1,
   lastSessionId: 1,
   openCount: 0,
+  lastOpenedAt: null,
 });
 
 describe('chatReducer', () => {
@@ -220,6 +221,23 @@ describe('browser bridge', () => {
     const bridge = createBrowserBridge({ window: win as never, detectTimeoutMs: 30 });
     expect(await bridge.ready()).toBe(false);
     await expect(bridge.call('getInfo', {})).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('notices when the extension is switched off, and when it is back', async () => {
+    const win = new FakeWindow();
+    const answer = (message: { type?: string }) => message.type === 'ping' && win.deliver({ source: 'memory-catch-ext', type: 'hello', version: '1', protocol: 1 });
+    win.extension = answer;
+    const bridge = createBrowserBridge({ window: win as never, detectTimeoutMs: 20 });
+    const changes: boolean[] = [];
+    bridge.onChange((available) => changes.push(available));
+    await bridge.ready();
+    expect(await bridge.check()).toBe(true);
+    win.extension = null;
+    expect(await bridge.check()).toBe(false);
+    await expect(bridge.call('getInfo', {})).rejects.toMatchObject({ code: 'unavailable' }); // at once, not after a long wait
+    win.extension = answer;
+    expect(await bridge.check()).toBe(true);
+    expect(changes).toEqual([true, false, true]);
   });
 
   it('talks to the parent frame when embedded in the side panel', async () => {

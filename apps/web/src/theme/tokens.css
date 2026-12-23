@@ -1,94 +1,60 @@
 /*
- * Design tokens — the single place that defines how Memory-Catch looks.
- * A visual redesign starts here: every component reads these variables
- * (through the Tailwind theme mapping in index.css), never raw colours.
+ * Design tokens — the single place that defines how Memory-Catch looks: paper, ink and one highlighter.
+ * Yellow is kept for what the reader is looking for (search hits), what is selected and where they are;
+ * everything else is ink on paper. Components read these variables through the Tailwind theme in index.css,
+ * never raw colours. Every text colour keeps a contrast of at least 4.5 : 1 on the surfaces it is used on.
  */
 :root {
+  color-scheme: light dark;
+
   --mc-font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+  --mc-font-serif: 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', Georgia, 'Times New Roman', serif;
   --mc-font-mono: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
 
-  --mc-bg: #f7f7f5;
-  --mc-surface: #ffffff;
-  --mc-surface-2: #f1f1ee;
-  --mc-surface-3: #e9e9e5;
-  --mc-border: #e4e4df;
-  --mc-border-strong: #cfcfc8;
-  --mc-text: #1d1d1b;
-  --mc-text-muted: #6b6b66;
-  --mc-text-subtle: #9a9a94;
+  /* paper */
+  --mc-bg: light-dark(#fafaf7, #141412);
+  --mc-surface: light-dark(#ffffff, #1c1c19);
+  --mc-surface-2: light-dark(#f3f3ee, #242420);
+  --mc-surface-3: light-dark(#e9e9e2, #2e2e29);
+  --mc-border: light-dark(#e5e5dd, #31312b);
+  --mc-border-strong: light-dark(#cfcfc4, #45453d);
 
-  --mc-accent: #4f46e5;
-  --mc-accent-hover: #4338ca;
-  --mc-accent-soft: #eef0ff;
-  --mc-accent-ink: #ffffff;
-  --mc-accent-text: #4338ca;
+  /* ink */
+  --mc-text: light-dark(#1b1b18, #edede6);
+  --mc-text-muted: light-dark(#5a5a53, #a9a99e);
+  --mc-text-subtle: light-dark(#6e6e65, #8e8e84);
+  --mc-ink: light-dark(#1b1b18, #edede6);
+  --mc-ink-hover: light-dark(#3a3a34, #ffffff);
+  --mc-on-ink: light-dark(#ffffff, #141412);
 
-  --mc-success: #15803d;
-  --mc-success-soft: #e8f6ec;
-  --mc-warning: #b45309;
-  --mc-warning-soft: #fdf3e1;
-  --mc-danger: #b91c1c;
-  --mc-danger-soft: #fdecec;
-  --mc-highlight: #fff1a8;
+  /* highlighter */
+  --mc-mark: light-dark(#ffe45c, #5a4b00);
+  --mc-mark-text: light-dark(#1b1b18, #fff3b0);
+  --mc-mark-soft: light-dark(#fff6c7, #33301a);
+  --mc-mark-line: light-dark(#f5cf1f, #c9a91c);
+
+  /* state */
+  --mc-success: light-dark(#1f7a45, #6fcf97);
+  --mc-success-soft: light-dark(#e6f4ea, #17281d);
+  --mc-warning: light-dark(#a84c08, #f0a35e);
+  --mc-warning-soft: light-dark(#fcefe3, #2e2014);
+  --mc-danger: light-dark(#b3261e, #f28b82);
+  --mc-danger-soft: light-dark(#fbeae9, #321b19);
+
+  /* charts: the past in grey, now in ink */
+  --mc-chart: light-dark(#8f8f85, #7b7b72);
+  --mc-chart-now: light-dark(#1b1b18, #edede6);
 
   --mc-radius-sm: 6px;
-  --mc-radius: 10px;
+  --mc-radius: 9px;
   --mc-radius-lg: 14px;
-  --mc-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.04);
-  --mc-shadow-lg: 0 8px 30px rgb(0 0 0 / 0.12);
-  --mc-sidebar-width: 248px;
+  --mc-shadow: 0 1px 2px light-dark(rgb(27 27 24 / 0.05), rgb(0 0 0 / 0.3));
+  --mc-shadow-lg: 0 12px 40px light-dark(rgb(27 27 24 / 0.16), rgb(0 0 0 / 0.55)), 0 2px 8px light-dark(rgb(27 27 24 / 0.06), rgb(0 0 0 / 0.3));
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    --mc-bg: #121214;
-    --mc-surface: #1a1a1d;
-    --mc-surface-2: #222226;
-    --mc-surface-3: #2b2b30;
-    --mc-border: #2e2e33;
-    --mc-border-strong: #3d3d44;
-    --mc-text: #ececee;
-    --mc-text-muted: #a1a1aa;
-    --mc-text-subtle: #71717a;
-    --mc-accent: #818cf8;
-    --mc-accent-hover: #a5b4fc;
-    --mc-accent-soft: #23233a;
-    --mc-accent-ink: #111118;
-    --mc-accent-text: #a5b4fc;
-    --mc-success: #4ade80;
-    --mc-success-soft: #14261b;
-    --mc-warning: #fbbf24;
-    --mc-warning-soft: #2a2312;
-    --mc-danger: #f87171;
-    --mc-danger-soft: #2c1617;
-    --mc-highlight: #4a3f0c;
-    --mc-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-    --mc-shadow-lg: 0 8px 30px rgb(0 0 0 / 0.5);
-  }
+:root[data-theme='light'] {
+  color-scheme: light;
 }
-
 :root[data-theme='dark'] {
-  --mc-bg: #121214;
-  --mc-surface: #1a1a1d;
-  --mc-surface-2: #222226;
-  --mc-surface-3: #2b2b30;
-  --mc-border: #2e2e33;
-  --mc-border-strong: #3d3d44;
-  --mc-text: #ececee;
-  --mc-text-muted: #a1a1aa;
-  --mc-text-subtle: #71717a;
-  --mc-accent: #818cf8;
-  --mc-accent-hover: #a5b4fc;
-  --mc-accent-soft: #23233a;
-  --mc-accent-ink: #111118;
-  --mc-accent-text: #a5b4fc;
-  --mc-success: #4ade80;
-  --mc-success-soft: #14261b;
-  --mc-warning: #fbbf24;
-  --mc-warning-soft: #2a2312;
-  --mc-danger: #f87171;
-  --mc-danger-soft: #2c1617;
-  --mc-highlight: #4a3f0c;
-  --mc-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-  --mc-shadow-lg: 0 8px 30px rgb(0 0 0 / 0.5);
+  color-scheme: dark;
 }

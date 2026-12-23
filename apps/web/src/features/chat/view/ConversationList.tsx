@@ -1,45 +1,67 @@
-import { NavLink, useNavigate, useParams } from 'react-router';
-import { Trash2 } from 'lucide-react';
-import { useConversations, useDeleteConversation } from '../model/useChat';
+import { useState } from 'react';
+import { NavLink } from 'react-router';
+import { EllipsisVertical, Pencil, Trash2 } from 'lucide-react';
+import type { ConversationSummary } from '@memory-catch/contract';
+import { useConversationBusy, useConversations } from '../model/useConversations';
+import { Menu, MenuItem, Spinner } from '../../../shared/ui';
 import { useT } from '../../../shared/i18n';
 import { cn } from '../../../shared/lib/cn';
+import { useConversationHandlers } from './useConversationHandlers';
+
+function Entry({ conversation, handlers }: { conversation: ConversationSummary; handlers: ReturnType<typeof useConversationHandlers> }) {
+  const t = useT();
+  const busy = useConversationBusy(conversation.id);
+  return (
+    <li className="group relative flex items-center">
+      <NavLink
+        to={`/chat/${conversation.id}`}
+        title={conversation.title}
+        className={({ isActive }) =>
+          cn('block min-w-0 flex-1 truncate rounded-md py-1 pr-8 pl-2.5 text-[13px] transition-colors', isActive ? 'bg-surface-3/80 text-text' : 'text-muted hover:bg-surface-3/50 hover:text-text')
+        }
+      >
+        {conversation.title}
+      </NavLink>
+      {busy && <Spinner size={12} className="absolute right-2 text-subtle group-hover:hidden" />}
+      <div className="absolute right-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100">
+        <Menu
+          label={t('common.more')}
+          trigger={<EllipsisVertical size={14} />}
+          triggerClassName="inline-flex h-6 w-6 items-center justify-center rounded-sm text-muted hover:bg-surface-3 hover:text-text"
+        >
+          <MenuItem icon={<Pencil size={14} />} onSelect={() => void handlers.rename(conversation)}>
+            {t('common.rename')}
+          </MenuItem>
+          <MenuItem icon={<Trash2 size={14} />} danger onSelect={() => void handlers.remove(conversation)}>
+            {t('chat.delete')}
+          </MenuItem>
+        </Menu>
+      </div>
+    </li>
+  );
+}
 
 /** Recent conversations, for the sidebar. */
-export function ConversationList({ limit = 12 }: { limit?: number }) {
+export function ConversationList({ limit = 10 }: { limit?: number }) {
   const t = useT();
-  const navigate = useNavigate();
-  const { id } = useParams();
   const { data } = useConversations();
-  const remove = useDeleteConversation();
-  const conversations = data?.conversations.slice(0, limit) ?? [];
-  if (!conversations.length) return <p className="px-3 py-1 text-xs text-subtle">{t('chat.noHistory')}</p>;
+  const handlers = useConversationHandlers();
+  const [all, setAll] = useState(false);
+  const conversations = data?.conversations ?? [];
+  if (!conversations.length) return null;
   return (
-    <ul className="space-y-px">
-      {conversations.map((conversation) => (
-        <li key={conversation.id} className="group relative">
-          <NavLink
-            to={`/chat/${conversation.id}`}
-            className={({ isActive }) =>
-              cn('block truncate rounded-md py-1 pr-7 pl-3 text-[13px] transition-colors', isActive ? 'bg-surface-3 text-text' : 'text-muted hover:bg-surface-2 hover:text-text')
-            }
-            title={conversation.title}
-          >
-            {conversation.title}
-          </NavLink>
-          <button
-            type="button"
-            aria-label={t('chat.delete')}
-            title={t('chat.delete')}
-            onClick={async () => {
-              await remove(conversation.id);
-              if (id === conversation.id) navigate('/chat');
-            }}
-            className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-1 text-subtle opacity-0 group-hover:opacity-100 hover:text-danger"
-          >
-            <Trash2 size={13} />
-          </button>
-        </li>
-      ))}
-    </ul>
+    <section>
+      <h2 className="px-2.5 pb-1 text-xs font-medium text-subtle">{t('nav.recentChats')}</h2>
+      <ul className="space-y-px">
+        {conversations.slice(0, all ? undefined : limit).map((conversation) => (
+          <Entry key={conversation.id} conversation={conversation} handlers={handlers} />
+        ))}
+      </ul>
+      {conversations.length > limit && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-0.5 px-2.5 py-1 text-xs text-subtle hover:text-text">
+          {all ? t('chat.showLess') : t('chat.showAll', { n: conversations.length })}
+        </button>
+      )}
+    </section>
   );
 }

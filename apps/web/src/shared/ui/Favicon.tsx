@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { domainInitial } from '@memory-catch/client';
 import { cn } from '../lib/cn';
 
-const PALETTE = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#14b8a6', '#ec4899'];
+// quiet colours that stand apart from each other and carry white letters
+const PALETTE = ['#5b6b8c', '#3b7281', '#477553', '#8f6229', '#a04e48', '#77598f', '#476f6d', '#8f5069'];
 
 function colorFor(domain: string): string {
   let hash = 0;

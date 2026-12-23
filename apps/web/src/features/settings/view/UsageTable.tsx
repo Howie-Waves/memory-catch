@@ -19,18 +19,16 @@ export function UsageTable() {
     ) : (
       <>
         <span className="tabular-nums">{t('settings.usage.tokens', { in: compact.format(totals.inputTokens), out: compact.format(totals.outputTokens) })}</span>
-        <span className="block text-[11px] text-subtle tabular-nums">{t('settings.usage.calls', { n: totals.calls })}</span>
+        <span className="block text-xs text-subtle tabular-nums">{t('settings.usage.calls', { n: totals.calls })}</span>
       </>
     );
   return (
-    <div className="mt-6 border-t border-border pt-6">
-      <h3 className="font-medium">{t('settings.usage')}</h3>
-      <p className="mb-3 text-[13px] text-muted">{t('settings.usage.desc')}</p>
-      <div className="overflow-x-auto">
+    <div className="w-full">
+      <div className="mc-scroll overflow-x-auto">
         <table className="w-full text-left text-[13px]">
           <thead>
             <tr className="text-xs text-muted">
-              <th className="py-1.5 pr-3 font-medium" />
+              <th />
               {periods.map(([label]) => (
                 <th key={label} className="py-1.5 pr-3 font-medium">
                   {label}
@@ -52,11 +50,7 @@ export function UsageTable() {
           </tbody>
         </table>
       </div>
-      {data.byModel.length > 1 && (
-        <p className="mt-2 text-xs text-subtle">
-          {data.byModel.map((m) => `${m.model} ${t('settings.usage.calls', { n: m.calls })}`).join(' · ')}
-        </p>
-      )}
+      {data.byModel.length > 1 && <p className="mt-2 text-xs text-subtle">{data.byModel.map((entry) => `${entry.model} ${t('settings.usage.calls', { n: entry.calls })}`).join(' · ')}</p>}
     </div>
   );
 }

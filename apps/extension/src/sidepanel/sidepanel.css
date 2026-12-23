@@ -2,8 +2,9 @@ html,
 body {
   margin: 0;
   height: 100%;
-  font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif;
-  color-scheme: light dark;
+  font: 14px/1.6 var(--font);
+  background: var(--bg);
+  color: var(--text);
 }
 iframe {
   display: block;
@@ -11,35 +12,41 @@ iframe {
   height: 100%;
   border: 0;
 }
-.offline {
+section {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   height: 100%;
   padding: 24px;
   text-align: center;
-  box-sizing: border-box;
 }
-.offline h1 {
+h1 {
+  margin: 6px 0 0;
   font-size: 16px;
-  margin: 12px 0 4px;
 }
-.offline p {
-  color: GrayText;
-  margin: 0 0 8px;
+p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--muted);
 }
-.offline pre {
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: rgba(127, 127, 127, 0.15);
+code {
+  padding: 5px 14px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  font: 13px/1.6 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  user-select: all;
 }
-.offline button {
-  font: inherit;
+button {
+  margin-top: 6px;
   padding: 6px 18px;
-  border-radius: 8px;
-  border: 1px solid rgba(127, 127, 127, 0.4);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
+  border: 1px solid var(--text);
+  border-radius: 9px;
+  background: var(--text);
+  color: var(--on-ink);
+  font-weight: 600;
+}
+button:hover {
+  background: var(--ink-hover);
 }

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { OkResponse } from './common';
+import { ActivityQuery, ActivityResponse, PageContextRequest, PageContextResponse, PatchTopicRequest, RelatedQuery, RelatedResponse, ResurfaceQuery, ResurfaceResponse, TopicDetail, TopicsResponse } from './insights';
+import { AnswerPairingRequest, PairingStatus } from './pairing';
 import { CaptureRequest, CaptureResponse } from './captures';
 import {
   BulkItemsRequest,
@@ -21,6 +23,8 @@ import {
   ChatRequest,
   ConversationDetail,
   ConversationList,
+  ConversationSummary,
+  PatchConversationRequest,
 } from './chat';
 import {
   ListModelsRequest,
@@ -33,11 +37,11 @@ import {
 } from './settings';
 import { Health, Stats, UsageReport } from './stats';
 import { ServerEvent } from './events';
-import { ExportDocument, WipeRequest } from './data';
-import { HistorySyncRequest, HistorySyncResponse } from './history';
+import { Backup, BackupsResponse, ExportDocument, ImportDocument, ImportLinksRequest, ImportResult, RestoreBackupRequest, WipeRequest } from './data';
+import { ForgetHistoryRequest, ForgetHistoryResponse, HistorySyncRequest, HistorySyncResponse, ListHistoryQuery, ListHistoryResponse, SaveHistoryRequest } from './history';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-export type RouteTag = 'system' | 'captures' | 'items' | 'search' | 'sessions' | 'chat' | 'settings' | 'data';
+export type RouteTag = 'system' | 'captures' | 'history' | 'items' | 'search' | 'insights' | 'sessions' | 'chat' | 'settings' | 'data';
 
 export interface RouteDef {
   id: string;
@@ -57,6 +61,8 @@ export interface RouteDef {
 }
 
 export const IdParams = z.object({ id: z.coerce.number().int().positive() });
+export const BackupParams = z.object({ name: z.string().regex(/^[\w.-]+\.db$/).max(120) });
+export const ExtensionParams = z.object({ id: z.string().min(1).max(100) });
 export const ConversationParams = z.object({ id: z.string().min(1).max(100) });
 export const ActionParams = z.object({ id: z.string().min(1).max(100), actionId: z.string().min(1).max(100) });
 
@@ -95,10 +101,13 @@ export const ROUTES = [
     method: 'POST',
     path: '/history/sync',
     summary: '同步浏览器历史记录（仅标题和链接）',
-    tag: 'captures',
+    tag: 'history',
     body: HistorySyncRequest,
     response: HistorySyncResponse,
   },
+  { id: 'listHistory', method: 'GET', path: '/history', summary: '浏览或搜索历史记录', tag: 'history', query: ListHistoryQuery, response: ListHistoryResponse },
+  { id: 'saveHistory', method: 'POST', path: '/history/save', summary: '把历史记录里的页面收进资料库', tag: 'history', body: SaveHistoryRequest, response: CaptureResponse },
+  { id: 'forgetHistory', method: 'POST', path: '/history/forget', summary: '从历史记录里删掉页面或整个网站', tag: 'history', body: ForgetHistoryRequest, response: ForgetHistoryResponse },
 
   // items
   {
@@ -154,6 +163,17 @@ export const ROUTES = [
   // search
   { id: 'search', method: 'GET', path: '/search', summary: '混合检索', tag: 'search', query: SearchQuery, response: SearchResponse },
 
+  // insights
+  { id: 'getActivity', method: 'GET', path: '/activity', summary: '每天看过、收纳了多少页', tag: 'insights', query: ActivityQuery, response: ActivityResponse },
+  { id: 'getRelated', method: 'GET', path: '/items/:id/related', summary: '意思相近的其他页面', tag: 'insights', params: IdParams, query: RelatedQuery, response: RelatedResponse },
+  { id: 'getPageContext', method: 'POST', path: '/page-context', summary: '正在看的页面：是否已保存、有哪些相关收藏', tag: 'insights', body: PageContextRequest, response: PageContextResponse },
+  { id: 'getResurface', method: 'GET', path: '/resurface', summary: '值得再看一眼的旧页面', tag: 'insights', query: ResurfaceQuery, response: ResurfaceResponse },
+  { id: 'snoozeItem', method: 'POST', path: '/items/:id/snooze', summary: '暂时不再提起这条', tag: 'insights', params: IdParams, response: OkResponse },
+  { id: 'listTopics', method: 'GET', path: '/topics', summary: '自动归纳的主题', tag: 'insights', response: TopicsResponse },
+  { id: 'getTopic', method: 'GET', path: '/topics/:id', summary: '一个主题里的页面', tag: 'insights', params: IdParams, response: TopicDetail },
+  { id: 'patchTopic', method: 'PATCH', path: '/topics/:id', summary: '给主题改名', tag: 'insights', params: IdParams, body: PatchTopicRequest, response: TopicDetail },
+  { id: 'refreshTopics', method: 'POST', path: '/topics/refresh', summary: '重新归纳主题', tag: 'insights', response: TopicsResponse },
+
   // sessions
   {
     id: 'listSessions',
@@ -187,6 +207,16 @@ export const ROUTES = [
     tag: 'chat',
     params: ConversationParams,
     response: ConversationDetail,
+  },
+  {
+    id: 'patchConversation',
+    method: 'PATCH',
+    path: '/conversations/:id',
+    summary: '给会话改名',
+    tag: 'chat',
+    params: ConversationParams,
+    body: PatchConversationRequest,
+    response: ConversationSummary,
   },
   {
     id: 'deleteConversation',
@@ -247,8 +277,18 @@ export const ROUTES = [
     response: ReindexResponse,
   },
 
+  // browser extensions allowed to use the service
+  { id: 'listExtensions', method: 'GET', path: '/extensions', summary: '已连接和等待允许的浏览器扩展', tag: 'settings', response: PairingStatus },
+  { id: 'answerPairing', method: 'POST', path: '/extensions/:id', summary: '允许或拒绝一个浏览器扩展', tag: 'settings', params: ExtensionParams, body: AnswerPairingRequest, response: PairingStatus },
+  { id: 'removeExtension', method: 'DELETE', path: '/extensions/:id', summary: '断开一个浏览器扩展', tag: 'settings', params: ExtensionParams, response: PairingStatus },
+
   // data
   { id: 'exportData', method: 'GET', path: '/export', summary: '导出全部数据', tag: 'data', response: ExportDocument },
+  { id: 'importData', method: 'POST', path: '/import', summary: '导入之前导出的数据（合并，不覆盖）', tag: 'data', body: ImportDocument, response: ImportResult },
+  { id: 'importLinks', method: 'POST', path: '/import/links', summary: '导入书签或链接列表', tag: 'data', body: ImportLinksRequest, response: ImportResult },
+  { id: 'listBackups', method: 'GET', path: '/backups', summary: '本机的自动备份', tag: 'data', response: BackupsResponse },
+  { id: 'createBackup', method: 'POST', path: '/backups', summary: '立即备份', tag: 'data', response: Backup },
+  { id: 'restoreBackup', method: 'POST', path: '/backups/:name/restore', summary: '恢复到某个备份（恢复前会先备份现在的数据）', tag: 'data', params: BackupParams, body: RestoreBackupRequest, response: OkResponse },
   {
     id: 'wipeData',
     method: 'POST',

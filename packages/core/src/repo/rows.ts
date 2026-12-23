@@ -4,9 +4,12 @@ import type {
   ItemDetail,
   ItemKind,
   ItemMeta,
+  ItemOrigin,
   ItemStatus,
   ItemSummary,
   StageState,
+  TextFormat,
+  TopicRef,
 } from '@memory-catch/contract';
 import { toIso } from '../util/clock';
 
@@ -24,6 +27,7 @@ export interface ItemRow {
   lang: string | null;
   meta: string;
   text: string | null;
+  text_format: string;
   text_hash: string | null;
   text_truncated: number;
   word_count: number;
@@ -42,6 +46,7 @@ export interface ItemRow {
   last_session_id: number | null;
   open_count: number;
   last_opened_at: number | null;
+  snoozed_until: number | null;
   updated_at: number;
 }
 
@@ -61,6 +66,7 @@ export const SUMMARY_COLUMNS = [
   'keywords',
   'lang',
   'meta',
+  'text_format',
   'text_hash',
   'text_truncated',
   'word_count',
@@ -79,6 +85,7 @@ export const SUMMARY_COLUMNS = [
   'last_session_id',
   'open_count',
   'last_opened_at',
+  'snoozed_until',
   'updated_at',
 ] as const;
 
@@ -107,12 +114,16 @@ export interface JobRow {
   last_error: string | null;
   created_at: number;
   updated_at: number;
+  /** 1 = asked for again while it was running: run once more afterwards. */
+  rerun: number;
 }
 
 export interface ConversationRow {
   id: string;
   title: string;
   tabs_hash: string | null;
+  /** JSON ChatFocus: the page or topic the conversation is about. */
+  focus: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -149,7 +160,7 @@ export function toSummary(row: ItemSummaryRow, tags: string[]): ItemSummary {
     tags,
     note: row.note,
     status: row.status as ItemStatus,
-    origin: row.origin === 'auto' ? 'auto' : 'manual',
+    origin: row.origin as ItemOrigin,
     lang: row.lang,
     wordCount: row.word_count,
     contentSource: row.content_source as ContentSource,
@@ -164,10 +175,11 @@ export function toSummary(row: ItemSummaryRow, tags: string[]): ItemSummary {
     captureCount: row.capture_count,
     lastSessionId: row.last_session_id,
     openCount: row.open_count,
+    lastOpenedAt: row.last_opened_at === null ? null : toIso(row.last_opened_at),
   };
 }
 
-export function toDetail(row: ItemRow, tags: string[], captures: ItemCapture[], maxText: number): ItemDetail {
+export function toDetail(row: ItemRow, tags: string[], captures: ItemCapture[], topic: TopicRef | null, maxText: number): ItemDetail {
   const text = row.text ?? null;
   const truncatedForResponse = text !== null && text.length > maxText;
   return {
@@ -176,7 +188,9 @@ export function toDetail(row: ItemRow, tags: string[], captures: ItemCapture[], 
     keywords: parseJson<string[]>(row.keywords, []),
     meta: parseJson<ItemMeta>(row.meta, {}),
     text: truncatedForResponse ? text.slice(0, maxText) : text,
+    textFormat: row.text_format as TextFormat,
     textTruncated: truncatedForResponse || row.text_truncated === 1,
     captures,
+    topic,
   };
 }

@@ -1,6 +1,6 @@
 {
   "name": "@memory-catch/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -8,6 +8,9 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "eval:search": "node ../../scripts/run.mjs tsx eval/run.ts",
+    "eval:speed": "tsx eval/speed.ts",
+    "seed:demo": "tsx eval/demo.ts",
     "smoke": "node ../../scripts/run.mjs tsx scripts/smoke.ts",
     "check-model": "node ../../scripts/run.mjs tsx scripts/check-model.ts"
   },

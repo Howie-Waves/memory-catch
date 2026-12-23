@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SessionSource } from './common';
+import { SessionSource, TextFormat } from './common';
 import { ItemMeta } from './items';
 
 import { MAX_CAPTURE_TEXT_CHARS, MAX_TABS_PER_CAPTURE } from './constants';
@@ -8,6 +8,8 @@ export { MAX_CAPTURE_TEXT_CHARS, MAX_PDF_BYTES, MAX_TABS_PER_CAPTURE } from './c
 export const HtmlContent = z.object({
   kind: z.literal('html'),
   text: z.string().max(MAX_CAPTURE_TEXT_CHARS + 1000),
+  /** Extensions before 0.2 send plain paragraphs. */
+  format: TextFormat.default('plain'),
   title: z.string().max(1000).optional(),
   byline: z.string().max(500).optional(),
   excerpt: z.string().max(5000).optional(),

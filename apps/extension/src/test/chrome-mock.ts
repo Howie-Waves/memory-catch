@@ -15,6 +15,24 @@ export interface MockTab {
   lastAccessed?: number;
   groupId?: number;
   favIconUrl?: string;
+  incognito?: boolean;
+}
+
+/** A storage area that keeps copies, like the real one. */
+export function memoryStorage(store = new Map<string, unknown>()): chrome.storage.StorageArea {
+  return {
+    async get(keys: string | string[] | null) {
+      if (keys === null) return structuredClone(Object.fromEntries(store));
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.filter((k) => store.has(k)).map((k) => [k, structuredClone(store.get(k))]));
+    },
+    async set(items: Record<string, unknown>) {
+      for (const [k, v] of Object.entries(items)) store.set(k, structuredClone(v));
+    },
+    async remove(keys: string | string[]) {
+      for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
+    },
+  } as unknown as chrome.storage.StorageArea;
 }
 
 export type ExtractBehaviour = ExtractorResult | Error | 'hang';
@@ -26,27 +44,33 @@ export function createChromeMock(opts: { tabs: MockTab[]; extract?: (tabId: numb
   const store = new Map<string, unknown>();
   const created: { windowId?: number; url: string; active?: boolean }[] = [];
   const grouped: { tabIds: number[]; title?: string }[] = [];
+  const focused: number[] = [];
 
-  const storageArea = {
-    async get(keys: string | string[] | null) {
-      if (keys === null) return Object.fromEntries(store);
-      const list = Array.isArray(keys) ? keys : [keys];
-      return Object.fromEntries(list.filter((k) => store.has(k)).map((k) => [k, structuredClone(store.get(k))]));
-    },
-    async set(items: Record<string, unknown>) {
-      for (const [k, v] of Object.entries(items)) store.set(k, structuredClone(v));
-    },
-    async remove(keys: string | string[]) {
-      for (const k of Array.isArray(keys) ? keys : [keys]) store.delete(k);
-    },
-  };
+  const storageArea = memoryStorage(store);
+  /** The toolbar icon: the text for all tabs under `null`, for single tabs under their id. */
+  const badge = new Map<number | null, string>();
+  const omnibox = { suggestion: '' };
 
   const chromeMock = {
     runtime: { id: 'ext-id', getManifest: () => ({ version: '0.1.0' }) },
     storage: { local: storageArea },
+    action: {
+      async setBadgeText(details: { text: string; tabId?: number }) {
+        badge.set(details.tabId ?? null, details.text);
+      },
+      async setBadgeBackgroundColor() {},
+      async setBadgeTextColor() {},
+      async setTitle() {},
+    },
+    omnibox: {
+      async setDefaultSuggestion(details: { description: string }) {
+        omnibox.suggestion = details.description;
+      },
+    },
     tabs: {
       async query(q: { windowId?: number; active?: boolean; lastFocusedWindow?: boolean; currentWindow?: boolean }) {
-        return tabs.filter(
+        // copies, like the real ones: they do not change when the tab does
+        return structuredClone(tabs).filter(
           (t) =>
             (q.windowId === undefined || t.windowId === q.windowId) &&
             (!q.lastFocusedWindow && !q.currentWindow ? true : t.windowId === 1) &&
@@ -56,7 +80,14 @@ export function createChromeMock(opts: { tabs: MockTab[]; extract?: (tabId: numb
       async get(id: number) {
         const tab = tabs.find((t) => t.id === id);
         if (!tab) throw new Error(`No tab with id: ${id}`);
-        return tab;
+        return structuredClone(tab);
+      },
+      async update(id: number | { url: string }, props?: { active?: boolean; url?: string }) {
+        const tab = typeof id === 'number' ? tabs.find((t) => t.id === id) : tabs.find((t) => t.active);
+        if (!tab) throw new Error('No tab');
+        const change: { active?: boolean; url?: string } = typeof id === 'number' ? (props ?? {}) : id;
+        if (change.active) for (const other of tabs) if (other.windowId === tab.windowId) other.active = false;
+        return Object.assign(tab, change);
       },
       async remove(ids: number | number[]) {
         const list = Array.isArray(ids) ? ids : [ids];
@@ -95,6 +126,9 @@ export function createChromeMock(opts: { tabs: MockTab[]; extract?: (tabId: numb
       async getCurrent() {
         return { id: 1 };
       },
+      async update(id: number, props: { focused?: boolean }) {
+        if (props.focused) focused.push(id);
+      },
     },
     scripting: {
       async executeScript(details: { target: { tabId: number }; files?: string[]; func?: () => unknown }) {
@@ -109,10 +143,14 @@ export function createChromeMock(opts: { tabs: MockTab[]; extract?: (tabId: numb
 
   return {
     chrome: chromeMock as unknown as typeof chrome,
-    storage: storageArea as unknown as chrome.storage.StorageArea,
+    storage: storageArea,
     store,
     created,
     grouped,
+    /** Windows brought to the front. */
+    focused,
+    badge,
+    omnibox,
     openTabs: () => tabs as unknown as chrome.tabs.Tab[],
   };
 }

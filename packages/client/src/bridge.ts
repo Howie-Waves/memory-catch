@@ -1,5 +1,5 @@
 import { BRIDGE_EXT_SOURCE, BRIDGE_WEB_SOURCE } from '@memory-catch/contract/constants';
-import type { BridgeMethod, BridgeParams, BridgeResult } from '@memory-catch/contract';
+import type { BridgeEventName, BridgeMethod, BridgeParams, BridgeResult } from '@memory-catch/contract';
 
 export class BridgeError extends Error {
   constructor(
@@ -18,8 +18,12 @@ export interface BrowserBridge {
   readonly version: string | null;
   /** Resolves once detection finished (true = extension present). */
   ready(): Promise<boolean>;
+  /** Asks again: the extension may have been installed, updated, switched off or removed since. */
+  check(): Promise<boolean>;
   call<M extends BridgeMethod>(method: M, params: BridgeParams<M>, timeoutMs?: number): Promise<BridgeResult<M>>;
   onChange(listener: (available: boolean) => void): () => void;
+  /** Something the extension reports by itself, e.g. that the user switched to another tab (side panel only). */
+  onEvent(name: BridgeEventName, listener: () => void): () => void;
   dispose(): void;
 }
 
@@ -51,22 +55,30 @@ export function createBrowserBridge(opts: BridgeOptions = {}): BrowserBridge {
   const targetOrigin = embedded ? '*' : win.location.origin;
   const pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   const listeners = new Set<(available: boolean) => void>();
+  const eventListeners = new Map<string, Set<() => void>>();
   let available = false;
   let version: string | null = null;
-  let settle: ((value: boolean) => void) | null = null;
-  const readyPromise = new Promise<boolean>((resolve) => (settle = resolve));
+  /** Checks that wait for the extension's answer. */
+  const waiting = new Set<() => void>();
+
+  const setAvailable = (now: boolean) => {
+    if (now === available) return;
+    available = now;
+    for (const listener of listeners) listener(now);
+  };
 
   const onMessage = (event: MessageEvent) => {
     if (event.source !== target) return;
-    const data = event.data as { source?: string; type?: string; id?: string; ok?: boolean; result?: unknown; error?: { code: string; message: string }; version?: string };
+    const data = event.data as { source?: string; type?: string; id?: string; ok?: boolean; result?: unknown; error?: { code: string; message: string }; version?: string; name?: string };
     if (!data || data.source !== BRIDGE_EXT_SOURCE) return;
     if (data.type === 'hello') {
       version = data.version ?? null;
-      if (!available) {
-        available = true;
-        for (const listener of listeners) listener(true);
-      }
-      settle?.(true);
+      setAvailable(true);
+      for (const answered of waiting) answered();
+      return;
+    }
+    if (data.type === 'event') {
+      for (const listener of eventListeners.get(data.name ?? '') ?? []) listener();
       return;
     }
     if (!data.id) return;
@@ -78,8 +90,21 @@ export function createBrowserBridge(opts: BridgeOptions = {}): BrowserBridge {
     else entry.reject(new BridgeError(data.error?.code ?? 'failed', data.error?.message ?? '扩展执行失败'));
   };
   win.addEventListener('message', onMessage);
-  target.postMessage({ source: BRIDGE_WEB_SOURCE, type: 'ping' }, targetOrigin);
-  setTimeout(() => settle?.(available), opts.detectTimeoutMs ?? 800);
+
+  const check = () =>
+    new Promise<boolean>((resolve) => {
+      const finish = (found: boolean) => {
+        clearTimeout(timer);
+        waiting.delete(answered);
+        setAvailable(found);
+        resolve(found);
+      };
+      const answered = () => finish(true);
+      const timer = setTimeout(() => finish(false), opts.detectTimeoutMs ?? 800);
+      waiting.add(answered);
+      target.postMessage({ source: BRIDGE_WEB_SOURCE, type: 'ping' }, targetOrigin);
+    });
+  const first = check();
 
   return {
     get available() {
@@ -88,7 +113,8 @@ export function createBrowserBridge(opts: BridgeOptions = {}): BrowserBridge {
     get version() {
       return version;
     },
-    ready: () => readyPromise,
+    ready: () => first,
+    check,
     call<M extends BridgeMethod>(method: M, params: BridgeParams<M>, timeoutMs = 60_000): Promise<BridgeResult<M>> {
       if (!available) return Promise.reject(new BridgeError('unavailable', '没有检测到 Memory-Catch 浏览器扩展'));
       const id = `b${Date.now().toString(36)}${(++counter).toString(36)}`;
@@ -104,6 +130,11 @@ export function createBrowserBridge(opts: BridgeOptions = {}): BrowserBridge {
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    onEvent(name, listener) {
+      const set = eventListeners.get(name) ?? new Set();
+      eventListeners.set(name, set.add(listener));
+      return () => set.delete(listener);
     },
     dispose() {
       win.removeEventListener('message', onMessage);

@@ -1,4 +1,4 @@
-import type { ApiClient } from '@memory-catch/client';
+import { ApiError, type ApiClient } from '@memory-catch/client';
 import { MAX_PDF_BYTES, type CaptureTabInput, type CatchTabsResult, type SessionSource } from '@memory-catch/contract';
 import type { ExtensionSettings } from '../shared/settings';
 import { extractTabContent } from './extract';
@@ -8,6 +8,15 @@ import type { Wal, WalEntry } from './wal';
 /** Tabs per request; large captures are split into several requests under one session key. */
 const BATCH = 10;
 const EXTRACT_CONCURRENCY = 4;
+const MAX_URL_CHARS = 8192;
+/** Pages remembered on their own that wait for the service; beyond this the oldest are let go. */
+const MAX_WAITING_AUTO = 300;
+
+interface Sent {
+  sessionId: number | null;
+  /** Tabs the service did not take (position in the entry, and why). */
+  refused: Map<number, string>;
+}
 
 export interface EngineDeps {
   chrome: typeof chrome;
@@ -19,6 +28,8 @@ export interface EngineDeps {
   uuid?: () => string;
   /** Called whenever the pending queue may have changed (badge refresh). */
   onQueueChange?: () => void;
+  /** These tabs are safe to close: saved by the service, or kept here until it is back. */
+  onSafe?: (tabs: chrome.tabs.Tab[]) => void;
 }
 
 export interface CaptureOptions {
@@ -65,7 +76,7 @@ export class CaptureEngine {
     const candidates: chrome.tabs.Tab[] = [];
     for (const tab of tabs) {
       const url = tabUrl(tab);
-      if (tab.id === undefined || !isWebUrl(url)) skipped.push({ title: tab.title ?? url, url, reason: 'restricted' });
+      if (tab.id === undefined || !isWebUrl(url) || url.length > MAX_URL_CHARS) skipped.push({ title: tab.title ?? url, url, reason: 'restricted' });
       else if (isSelfUrl(url, settings.serverUrl)) skipped.push({ title: tab.title ?? url, url, reason: 'self' });
       else candidates.push(tab);
     }
@@ -83,21 +94,26 @@ export class CaptureEngine {
     };
     await this.deps.wal.put(entry);
 
-    let sessionId: number | null = null;
+    let sent: Sent = { sessionId: null, refused: new Map() };
     let queued = false;
     try {
-      sessionId = await this.send(entry, settings.serverUrl);
+      sent = await this.send(entry, settings.serverUrl);
     } catch (error) {
       queued = true;
       await this.deps.wal.put({ ...entry, attempts: 1, lastError: error instanceof Error ? error.message : String(error) });
+      if (opts.source === 'auto') await this.deps.wal.trim('auto', MAX_WAITING_AUTO);
     }
     this.deps.onQueueChange?.();
 
-    const closed = opts.close ? await this.closeTabs(candidates, sessionId, settings.serverUrl, Boolean(opts.openSessionPage)) : 0;
+    const { sessionId, refused } = sent;
+    for (const [index, reason] of refused) skipped.push({ title: captureTabs[index]!.title ?? '', url: captureTabs[index]!.url, reason });
+    const saved = candidates.filter((_, index) => !refused.has(index));
+    if (saved.length) this.deps.onSafe?.(saved);
+    const closed = opts.close && saved.length ? await this.closeTabs(saved, sessionId, settings.serverUrl, Boolean(opts.openSessionPage)) : 0;
     if (!opts.close && opts.openSessionPage && sessionId !== null) {
       await this.deps.chrome.tabs.create({ url: `${settings.serverUrl}/sessions/${sessionId}` });
     }
-    return { sessionId, captured: candidates.length, skipped, closed, queued };
+    return { sessionId, captured: saved.length, skipped, closed, queued };
   }
 
   /** Retries every capture still waiting in the WAL. Safe to call concurrently. */
@@ -118,8 +134,11 @@ export class CaptureEngine {
         flushed++;
       } catch (error) {
         failed++;
-        await this.deps.wal.put({ ...entry, attempts: entry.attempts + 1, lastError: error instanceof Error ? error.message : String(error) });
-        if (error instanceof Error && /无法连接|network/i.test(error.message)) break; // server still down
+        const failedEntry = { ...entry, attempts: entry.attempts + 1, lastError: error instanceof Error ? error.message : String(error) };
+        if (error instanceof ApiError && [400, 413, 422].includes(error.status)) await this.simplify(failedEntry);
+        else await this.deps.wal.put(failedEntry);
+        // the service is still down, or does not know this extension yet: the rest would fail as well
+        if (error instanceof ApiError && (error.isNetwork || error.status === 403)) break;
       }
     }
     if (flushed || failed) this.deps.onQueueChange?.();
@@ -146,22 +165,38 @@ export class CaptureEngine {
     };
   }
 
-  /** Sends one WAL entry (in batches), uploads PDFs, then removes the entry. Returns the session id. */
-  private async send(entry: WalEntry, serverUrl: string): Promise<number> {
+  /**
+   * The service cannot read an entry, and will not on the next try either. A page that is the matter must not
+   * hold up the others, and its link must not get lost: tabs go one by one, then without their text.
+   */
+  private async simplify(entry: WalEntry): Promise<void> {
+    if (entry.tabs.length > 1) {
+      for (const [i, tab] of entry.tabs.entries()) await this.deps.wal.put({ ...entry, key: `${entry.key}-${i}`, sessionKey: entry.sessionKey ?? entry.key, tabs: [tab] });
+      await this.deps.wal.delete(entry.key);
+      return;
+    }
+    const [tab] = entry.tabs;
+    await this.deps.wal.put({ ...entry, tabs: tab ? [{ url: tab.url, title: tab.title, content: { kind: 'unavailable', reason: 'error' } }] : [] });
+  }
+
+  /** Sends one WAL entry (in batches), uploads PDFs, then removes the entry. */
+  private async send(entry: WalEntry, serverUrl: string): Promise<Sent> {
     const api = this.deps.apiFor(serverUrl);
     let sessionId: number | null = null;
+    const refused = new Map<number, string>();
     const pdfUploads: { itemId: number; url: string }[] = [];
     for (let i = 0; i < entry.tabs.length; i += BATCH) {
       const batch = entry.tabs.slice(i, i + BATCH);
       const response = await api.capture({ clientSessionKey: entry.sessionKey ?? entry.key, source: entry.source, sessionName: entry.sessionName, tabs: batch });
       sessionId = response.sessionId;
       for (const result of response.results) {
+        if (result.status === 'skipped') refused.set(i + result.index, result.reason ?? 'restricted');
         if (result.needsPdfUpload && result.itemId !== null) pdfUploads.push({ itemId: result.itemId, url: batch[result.index]!.url });
       }
     }
     await this.deps.wal.delete(entry.key);
     for (const upload of pdfUploads) await this.uploadPdf(api, upload.itemId, upload.url);
-    return sessionId!;
+    return { sessionId, refused };
   }
 
   /** Best effort: the server downloads the PDF itself if this fails. */

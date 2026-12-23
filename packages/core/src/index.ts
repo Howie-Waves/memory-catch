@@ -10,4 +10,8 @@ export type { LlmClient, LlmEndpoint } from './llm/types';
 export { FakeEmbedder } from './embed/fake';
 export type { Embedder } from './embed/types';
 export type { SettingsEnv } from './services/settings.service';
+export type { ExtensionCaller } from './services/pairing.service';
+export { MacKeychain, type SecretVault } from './util/keychain';
+export { parseDateBound } from './repo/filters';
+export { assertExportFile } from './services/import.service';
 export { MAX_PDF_BYTES } from '@memory-catch/contract';

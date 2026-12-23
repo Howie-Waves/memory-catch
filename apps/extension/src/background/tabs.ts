@@ -62,6 +62,21 @@ export async function toOpenTab(chromeApi: typeof chrome, tab: chrome.tabs.Tab):
   };
 }
 
+/** The same page, whatever part of it is scrolled to. */
+const samePage = (a: string, b: string) => a.replace(/#(?![!/]).*$/, '') === b.replace(/#(?![!/]).*$/, '');
+
+/** Shows a page: in the tab where it is open already, else in a new one. Returns the tab's id. */
+export async function openOrFocus(chromeApi: typeof chrome, url: string, opts: { windowId?: number; active?: boolean } = {}): Promise<number | undefined> {
+  const open = (await chromeApi.tabs.query({})).find((tab) => tab.id !== undefined && !tab.incognito && samePage(tabUrl(tab), url));
+  if (open?.id !== undefined && opts.active !== false) {
+    await chromeApi.tabs.update(open.id, { active: true });
+    await chromeApi.windows.update(open.windowId, { focused: true });
+    return open.id;
+  }
+  const tab = await chromeApi.tabs.create({ ...(opts.windowId !== undefined ? { windowId: opts.windowId } : {}), url, active: opts.active ?? true });
+  return tab.id;
+}
+
 /** Opens URLs, optionally in a new window and/or as a named tab group. */
 export async function openUrls(
   chromeApi: typeof chrome,
@@ -70,6 +85,7 @@ export async function openUrls(
 ): Promise<number> {
   const safe = urls.filter(isWebUrl);
   if (!safe.length) return 0;
+  if (safe.length === 1 && !opts.newWindow) return (await openOrFocus(chromeApi, safe[0]!, opts)) === undefined ? 0 : 1;
   let windowId = opts.windowId;
   const tabIds: number[] = [];
   if (opts.newWindow) {

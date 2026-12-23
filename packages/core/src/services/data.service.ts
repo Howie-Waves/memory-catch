@@ -3,6 +3,7 @@ import type { ChatService } from '../agent/chat.service';
 import type { CoreContext } from '../context';
 import type { EmbeddingService } from '../embed/service';
 import { toIso } from '../util/clock';
+import type { BackupService } from './backup.service';
 import type { ItemsService } from './items.service';
 
 /** Export and wipe: the user owns their data. */
@@ -12,6 +13,7 @@ export class DataService {
     private readonly items: ItemsService,
     private readonly chat: ChatService,
     private readonly embeddings: EmbeddingService,
+    private readonly backups: Pick<BackupService, 'clear'>,
   ) {}
 
   export(): ExportDocument {
@@ -35,14 +37,18 @@ export class DataService {
     };
   }
 
-  /** Deletes every item, session, job and conversation. Settings (model configuration) are kept. */
+  /** Deletes everything the user has read, saved and asked, backups included. Settings (model configuration) are kept. */
   wipe(): void {
     const { repos } = this.ctx;
     repos.db.transaction(() => {
-      repos.db.exec('DELETE FROM jobs; DELETE FROM items; DELETE FROM sessions; DELETE FROM conversations; DELETE FROM history;');
+      repos.db.exec('DELETE FROM jobs; DELETE FROM items; DELETE FROM sessions; DELETE FROM conversations; DELETE FROM history; DELETE FROM topics;');
     })();
-    this.embeddings.reload();
+    // give the space back, so the deleted text does not linger in the file
+    repos.db.exec('VACUUM');
+    this.backups.clear();
+    this.embeddings.dropIndex();
     this.ctx.bus.emit({ type: 'jobs.status', jobs: repos.jobs.status() });
+    this.ctx.bus.emit({ type: 'topics.updated' });
     this.ctx.bus.emit({ type: 'settings.changed' });
   }
 }

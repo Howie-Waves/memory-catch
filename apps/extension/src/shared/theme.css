@@ -1,0 +1,47 @@
+/* The same paper, ink and highlighter as the web interface (apps/web/src/theme/tokens.css). */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fafaf7, #141412);
+  --surface: light-dark(#ffffff, #1c1c19);
+  --surface-2: light-dark(#f3f3ee, #242420);
+  --surface-3: light-dark(#e9e9e2, #2e2e29);
+  --border: light-dark(#e5e5dd, #31312b);
+  --border-strong: light-dark(#cfcfc4, #45453d);
+  --text: light-dark(#1b1b18, #edede6);
+  --muted: light-dark(#5a5a53, #a9a99e);
+  --subtle: light-dark(#6e6e65, #8e8e84);
+  --on-ink: light-dark(#ffffff, #141412);
+  --ink-hover: light-dark(#3a3a34, #ffffff);
+  --mark: light-dark(#ffe45c, #5a4b00);
+  --mark-text: light-dark(#1b1b18, #fff3b0);
+  --mark-line: light-dark(#f5cf1f, #c9a91c);
+  --good: light-dark(#1f7a45, #6fcf97);
+  --warn: light-dark(#a84c08, #f0a35e);
+  --warn-soft: light-dark(#fcefe3, #2e2014);
+  --bad: light-dark(#b3261e, #f28b82);
+  --font: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}

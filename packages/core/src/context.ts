@@ -26,7 +26,7 @@ export interface CoreContext {
 }
 
 export const DEFAULT_CORE_CONFIG: Omit<CoreConfig, 'dataDir'> = {
-  version: '0.1.0',
+  version: '0.2.0',
   selfOrigins: [],
   maxTextChars: 500_000,
   maxDetailTextChars: 300_000,

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ContentSource, DateLike, ItemKind, ItemStatus, StageState, TagName, csvArray } from './common';
+import { ContentSource, DateLike, ItemKind, ItemOrigin, ItemStatus, QueryFlag, StageState, TagName, csvArray, TextFormat } from './common';
+import { HistoryEntry } from './history';
 
 export const Processing = z.object({
   extract: StageState,
@@ -21,8 +22,7 @@ export const ItemSummary = z.object({
   tags: z.array(z.string()),
   note: z.string().nullable(),
   status: ItemStatus,
-  /** 'auto': remembered while the user read it; 'manual': caught on purpose. */
-  origin: z.enum(['manual', 'auto']),
+  origin: ItemOrigin,
   lang: z.string().nullable(),
   wordCount: z.number().int(),
   contentSource: ContentSource,
@@ -32,6 +32,7 @@ export const ItemSummary = z.object({
   captureCount: z.number().int(),
   lastSessionId: z.number().int().nullable(),
   openCount: z.number().int(),
+  lastOpenedAt: z.string().nullable(),
 });
 export type ItemSummary = z.infer<typeof ItemSummary>;
 
@@ -61,13 +62,19 @@ export const ItemCapture = z.object({
 });
 export type ItemCapture = z.infer<typeof ItemCapture>;
 
+export const TopicRef = z.object({ id: z.number().int(), name: z.string() });
+export type TopicRef = z.infer<typeof TopicRef>;
+
 export const ItemDetail = ItemSummary.extend({
   keyPoints: z.array(z.string()),
   keywords: z.array(z.string()),
   meta: ItemMeta,
   text: z.string().nullable(),
+  textFormat: TextFormat,
   textTruncated: z.boolean(),
   captures: z.array(ItemCapture),
+  /** The topic Memory-Catch sorted this page into, if any. */
+  topic: TopicRef.nullable(),
 });
 export type ItemDetail = z.infer<typeof ItemDetail>;
 
@@ -76,7 +83,9 @@ export const ItemFilters = z.object({
   tag: csvArray(TagName),
   domain: z.string().max(300).optional(),
   status: z.enum(['active', 'archived', 'all']).default('active'),
+  origin: csvArray(ItemOrigin),
   sessionId: z.coerce.number().int().positive().optional(),
+  topicId: z.coerce.number().int().positive().optional(),
   from: DateLike.optional(),
   to: DateLike.optional(),
 });
@@ -97,7 +106,13 @@ export type ListItemsResponse = z.infer<typeof ListItemsResponse>;
 
 export const SearchQuery = ItemFilters.extend({
   q: z.string().trim().min(1).max(500),
+  /** Archived pages are out of the way, not forgotten: a search finds them too. */
+  status: ItemFilters.shape.status.removeDefault().default('all'),
   limit: z.coerce.number().int().min(1).max(50).default(20),
+  /** Take the words literally: do not read time, type or site out of the query. */
+  literal: QueryFlag,
+  /** Also look in the browsing history for pages that were never saved (default: yes). */
+  history: QueryFlag,
 });
 export type SearchQuery = z.infer<typeof SearchQuery>;
 
@@ -114,8 +129,31 @@ export const SearchHit = z.object({
 });
 export type SearchHit = z.infer<typeof SearchHit>;
 
+/** What was read out of a query such as "上周看的那篇讲 KV cache 的论文". */
+export const QueryInterpretation = z.object({
+  /** The words that were actually searched for; empty when the query was only filters ("上周的论文"). */
+  text: z.string(),
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  kinds: z.array(ItemKind),
+  domain: z.string().nullable(),
+  tags: z.array(z.string()),
+  /** The pieces of the query that became filters, for showing them to the user. */
+  parts: z.array(z.object({ type: z.enum(['time', 'kind', 'site', 'tag']), label: z.string(), match: z.string() })),
+});
+export type QueryInterpretation = z.infer<typeof QueryInterpretation>;
+
 export const SearchResponse = z.object({
   hits: z.array(SearchHit),
+  /** Pages from the browsing history that match and were never saved. */
+  history: z.array(HistoryEntry),
+  interpretation: QueryInterpretation,
+  /** Nothing matched the time / type / site in the query, so they were left out for these results. */
+  relaxed: z.boolean(),
+  /** No page contains the words; these are only close in meaning. */
+  loose: z.boolean(),
+  /** Words worth highlighting in the found pages (including translations that matched). */
+  terms: z.array(z.string()),
   tookMs: z.number(),
   /** Whether semantic (vector) search took part in this query. */
   semantic: z.boolean(),

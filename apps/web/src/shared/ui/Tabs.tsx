@@ -6,10 +6,10 @@ export interface TabOption<T extends string> {
   label: ReactNode;
 }
 
-/** Segmented control. */
-export function Tabs<T extends string>({ value, onChange, options, className }: { value: T; onChange: (value: T) => void; options: TabOption<T>[]; className?: string }) {
+/** Segmented control: one of a few choices, all visible. */
+export function Tabs<T extends string>({ value, onChange, options, className, label }: { value: T; onChange: (value: T) => void; options: TabOption<T>[]; className?: string; label?: string }) {
   return (
-    <div role="tablist" className={cn('inline-flex rounded-md bg-surface-2 p-0.5', className)}>
+    <div role="tablist" aria-label={label} className={cn('inline-flex rounded-md bg-surface-3/60 p-0.5', className)}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -18,7 +18,7 @@ export function Tabs<T extends string>({ value, onChange, options, className }: 
           aria-selected={option.value === value}
           onClick={() => onChange(option.value)}
           className={cn(
-            'rounded-sm px-3 py-1 text-[13px] font-medium transition-colors',
+            'inline-flex items-center gap-1.5 rounded-sm px-3 py-1 text-[13px] font-medium whitespace-nowrap transition-colors',
             option.value === value ? 'bg-surface text-text shadow-card' : 'text-muted hover:text-text',
           )}
         >

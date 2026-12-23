@@ -1,12 +1,16 @@
 import {
   ActionResultRequest,
   ChatRequest,
+  PatchConversationRequest,
   type ActionResultResponse,
   type AgentAction,
   type ChatEvent,
+  type ChatFocus,
   type ChatRequestInput,
   type ConversationDetail,
   type ConversationList,
+  type ConversationSummary,
+  type ItemSummary,
   type MessageStatus,
   type ToolTraceEntry,
   type UIMessage,
@@ -15,7 +19,9 @@ import type { CoreContext } from '../context';
 import { LlmError } from '../llm/errors';
 import type { LlmProvider } from '../llm/provider';
 import type { LlmMessage } from '../llm/types';
-import { parseJson, type MessageRow } from '../repo/rows';
+import type { InsightsService } from '../insights/insights.service';
+import type { TopicsService } from '../insights/topics.service';
+import { parseJson, type ConversationRow, type MessageRow } from '../repo/rows';
 import type { SearchService } from '../search/search.service';
 import type { ItemsService } from '../services/items.service';
 import type { SessionsService } from '../services/sessions.service';
@@ -24,8 +30,9 @@ import { toIso } from '../util/clock';
 import { AppError, errorMessage, notFound } from '../util/errors';
 import { newId } from '../util/ids';
 import { sha1, truncate } from '../util/text';
+import { citedIds, dropUnknownCitations } from './citations';
 import { runAgentTurn } from './loop';
-import { buildContextBlock, CHAT_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT_NO_TOOLS } from './prompt';
+import { buildContextBlock, CHAT_SYSTEM_PROMPT, CHAT_SYSTEM_PROMPT_NO_TOOLS, describeFocusPage, describeFocusTopic } from './prompt';
 import type { LlmClient } from '../llm/types';
 import { kindLabel } from './labels';
 import { AGENT_TOOLS } from './tools';
@@ -37,6 +44,8 @@ interface StoredUi {
   text: string;
   createdAt: string;
   citationIds: number[];
+  /** Saved pages the model was shown in this turn: later answers may cite them too. */
+  shownIds?: number[];
   actions: AgentAction[];
   toolTrace: ToolTraceEntry[];
   status: MessageStatus;
@@ -53,16 +62,6 @@ function toolsUnsupported(error: unknown): boolean {
   if (error.code !== 'bad_request' && error.code !== 'not_found' && error.code !== 'unknown') return false;
   return /tool|function/i.test(error.detail ?? error.message);
 }
-const CITATION = /\[#(\d+)\]/g;
-
-export function citedIds(text: string): number[] {
-  const ids: number[] = [];
-  for (const match of text.matchAll(CITATION)) {
-    const id = Number(match[1]);
-    if (!ids.includes(id)) ids.push(id);
-  }
-  return ids;
-}
 
 export interface ChatDeps {
   ctx: CoreContext;
@@ -71,6 +70,8 @@ export interface ChatDeps {
   items: ItemsService;
   sessions: SessionsService;
   history: HistoryService;
+  topics: TopicsService;
+  insights: InsightsService;
 }
 
 export class ChatService {
@@ -80,15 +81,33 @@ export class ChatService {
   constructor(private readonly deps: ChatDeps) {}
 
   list(): ConversationList {
+    return { conversations: this.deps.ctx.repos.conversations.list().map((c) => this.summary(c, c.message_count)) };
+  }
+
+  private summary(row: ConversationRow, messageCount: number): ConversationSummary {
+    const focus = parseJson<ChatFocus | null>(row.focus, null);
+    const title = focus ? this.focusTitle(focus) : null;
     return {
-      conversations: this.deps.ctx.repos.conversations.list().map((c) => ({
-        id: c.id,
-        title: c.title,
-        createdAt: toIso(c.created_at),
-        updatedAt: toIso(c.updated_at),
-        messageCount: c.message_count,
-      })),
+      id: row.id,
+      title: row.title,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+      messageCount,
+      // the page may have been deleted since, the topic dissolved
+      focus: focus && title !== null ? { ...focus, title } : null,
     };
+  }
+
+  private focusTitle(focus: ChatFocus): string | null {
+    const { repos } = this.deps.ctx;
+    return (focus.type === 'item' ? repos.items.getSummaryRow(focus.id)?.title : repos.topics.get(focus.id)?.name) ?? null;
+  }
+
+  rename(id: string, input: unknown): ConversationSummary {
+    const { title } = PatchConversationRequest.parse(input);
+    const { conversations } = this.deps.ctx.repos;
+    if (!conversations.rename(id, title)) throw notFound('会话');
+    return this.summary(conversations.get(id)!, conversations.messages(id).length);
   }
 
   get(id: string): ConversationDetail {
@@ -96,14 +115,7 @@ export class ChatService {
     const conversation = repos.conversations.get(id);
     if (!conversation) throw notFound('会话');
     const messages = repos.conversations.messages(id).map((row) => this.hydrate(parseJson<StoredUi>(row.ui, emptyUi(row))));
-    return {
-      id: conversation.id,
-      title: conversation.title,
-      createdAt: toIso(conversation.created_at),
-      updatedAt: toIso(conversation.updated_at),
-      messageCount: messages.length,
-      messages,
-    };
+    return { ...this.summary(conversation, messages.length), messages };
   }
 
   delete(id: string): void {
@@ -144,15 +156,29 @@ export class ChatService {
     let conversation = request.conversationId ? repos.conversations.get(request.conversationId) : undefined;
     if (request.conversationId && !conversation) throw notFound('会话');
     const rows = conversation ? repos.conversations.messages(conversation.id) : [];
+    if (request.retry) {
+      const lastQuestion = rows.findLastIndex((row) => row.role === 'user');
+      if (lastQuestion >= 0) repos.conversations.deleteMessages(rows.splice(lastQuestion).map((row) => row.id));
+    }
     const llm = this.deps.llm.chat();
     const history = rebuildHistory(rows, llm?.providerKey);
     if (JSON.stringify(history).length > MAX_HISTORY_CHARS) {
       throw new AppError('conversation_too_long', '这个对话已经很长了，开一个新对话效果会更好');
     }
     if (!conversation) {
-      conversation = { id: newId('c'), title: truncate(request.message.replace(/\s+/g, ' '), 40), tabs_hash: null, created_at: now, updated_at: now };
+      const about = request.context?.focus;
+      conversation = {
+        id: newId('c'),
+        title: truncate(request.message.replace(/\s+/g, ' '), 40),
+        tabs_hash: null,
+        focus: about && this.focusTitle(about) !== null ? JSON.stringify({ type: about.type, id: about.id }) : null,
+        created_at: now,
+        updated_at: now,
+      };
       repos.conversations.create(conversation);
     }
+    const shown = new Set(rows.flatMap((row) => shownBefore(row)));
+    const focus = await this.describeFocus(parseJson<ChatFocus | null>(conversation.focus, null), request.message, shown);
 
     const tabs = request.context?.openTabs;
     const tabsHash = tabs ? sha1(JSON.stringify(tabs.map((t) => [t.tabId, t.url, t.title, t.pinned]))) : null;
@@ -165,6 +191,7 @@ export class ChatService {
       actionNotes: previousActionNotes(rows),
       extension: request.context?.extension,
       library: { items: repos.items.countByStatus().total, historyPages: repos.history.count() },
+      focus,
     })}\n\n${request.message}`;
 
     const userUi: StoredUi = {
@@ -220,7 +247,7 @@ export class ChatService {
       emit(event);
     };
     const withoutTools = async (client: LlmClient) => {
-      const augmented = await this.augmentedPrompt(userContent, request.message);
+      const augmented = await this.augmentedPrompt(userContent, request.message, shown);
       repos.conversations.updateMessage(userUi.id, { llm: JSON.stringify({ role: 'user', content: augmented } satisfies LlmMessage) });
       let text = '';
       let final: LlmMessage | undefined;
@@ -235,7 +262,7 @@ export class ChatService {
     };
     try {
       if (!llm) {
-        assistant.text = await this.fallback(request.message, emit);
+        assistant.text = await this.fallback(request.message, emit, shown);
       } else if (NO_TOOLS.has(llm.providerKey)) {
         await withoutTools(llm);
       } else {
@@ -252,6 +279,9 @@ export class ChatService {
             sessions: this.deps.sessions,
             openTabs: tabs,
             history: this.deps.history,
+            topics: this.deps.topics,
+            insights: this.deps.insights,
+            shown: (ids) => ids.forEach((id) => shown.add(id)),
             proposeAction: (action) => {
               assistant.actions.push(action);
               emit({ type: 'action', action });
@@ -272,15 +302,14 @@ export class ChatService {
           added = result.added;
         }
       }
-      const cited = this.deps.items.summaries(citedIds(assistant.text));
-      assistant.citationIds = cited.map((item) => item.id);
+      const cited = this.cite(assistant, shown);
       if (cited.length) emit({ type: 'citations', items: cited });
       assistant.status = 'complete';
     } catch (error) {
       // keep what was already shown: the answer so far and the steps taken
       if (!assistant.text) assistant.text = partial.text.trim();
       if (!assistant.toolTrace.length) assistant.toolTrace = partial.trace.map((t) => ({ ...t, ok: t.ok ?? false }));
-      assistant.citationIds = this.deps.items.summaries(citedIds(assistant.text)).map((item) => item.id);
+      this.cite(assistant, shown);
       if (signal?.aborted || (error instanceof LlmError && error.code === 'aborted')) {
         assistant.status = 'aborted';
       } else {
@@ -292,8 +321,10 @@ export class ChatService {
       }
     }
 
+    assistant.shownIds = [...shown];
     // synchronous from here on: no confirmation can slip in between leaving memory and reaching the database
     this.live.delete(conversation.id);
+    if (!repos.conversations.get(conversation.id)) return; // deleted while the answer was being written
     repos.conversations.addMessage({
       id: assistant.id,
       conversation_id: conversation.id,
@@ -307,9 +338,36 @@ export class ChatService {
     emit({ type: 'done', message: this.hydrate(assistant) });
   }
 
+  /** Settles which pages the answer cites; marks of pages the model was never shown are made up and go. */
+  private cite(message: StoredUi, shown: Set<number>): ItemSummary[] {
+    message.text = dropUnknownCitations(message.text, shown);
+    const cited = this.deps.items.summaries(citedIds(message.text));
+    message.citationIds = cited.map((item) => item.id);
+    return cited;
+  }
+
+  /** What the conversation is about, with the parts of the page that matter for this question. */
+  private async describeFocus(focus: ChatFocus | null, question: string, shown: Set<number>): Promise<string | undefined> {
+    if (!focus) return undefined;
+    const { repos } = this.deps.ctx;
+    if (focus.type === 'topic') {
+      if (!repos.topics.activeMembers().some((member) => member.topic_id === focus.id)) return undefined; // dissolved since
+      const topic = this.deps.topics.get(focus.id);
+      const pages = topic.items.slice(0, 25);
+      pages.forEach((page) => shown.add(page.id));
+      return describeFocusTopic({ name: topic.name, keywords: topic.keywords, pages, total: topic.items.length });
+    }
+    const row = repos.items.getRow(focus.id);
+    if (!row) return undefined;
+    shown.add(row.id);
+    const passages = row.text ? await this.deps.search.passages(row.id, question, 5) : [];
+    return describeFocusPage({ id: row.id, title: row.title, domain: row.domain, summary: row.summary, keyPoints: parseJson<string[]>(row.key_points, []), note: row.note, passages });
+  }
+
   /** The user's turn plus the top search results, for models that cannot call the search tool themselves. */
-  private async augmentedPrompt(userContent: string, question: string): Promise<string> {
-    const res = await this.deps.search.search({ q: question, limit: 8 });
+  private async augmentedPrompt(userContent: string, question: string, shown: Set<number>): Promise<string> {
+    const res = await this.deps.search.search({ q: question, limit: 8, history: false });
+    res.hits.forEach((hit) => shown.add(hit.item.id));
     const results = res.hits.map((hit) =>
       [
         `[#${hit.item.id}] ${hit.item.title}`,
@@ -323,8 +381,9 @@ export class ChatService {
     return `${userContent}\n\n<search_results>\n${results.join('\n\n') || '（没有找到相关收藏）'}\n</search_results>`;
   }
 
-  private async fallback(message: string, emit: (event: ChatEvent) => void): Promise<string> {
-    const res = await this.deps.search.search({ q: message, limit: 6 });
+  private async fallback(message: string, emit: (event: ChatEvent) => void, shown: Set<number>): Promise<string> {
+    const res = await this.deps.search.search({ q: message, limit: 6, history: false });
+    res.hits.forEach((hit) => shown.add(hit.item.id));
     const text = res.hits.length
       ? `还没有配置模型，下面是直接检索的结果（在「设置」里配置模型后，我能理解更复杂的问题）：\n${res.hits
           .map((hit, i) => `${i + 1}. ${hit.item.title} [#${hit.item.id}]`)
@@ -388,6 +447,13 @@ export function rebuildHistory(rows: MessageRow[], providerKey: string | undefin
     if (ui?.text) history.push({ role: 'assistant', content: ui.text });
   }
   return history;
+}
+
+/** Pages shown to the model in an earlier turn (older messages only recorded what was cited). */
+function shownBefore(row: MessageRow): number[] {
+  if (row.role !== 'assistant') return [];
+  const ui = parseJson<Partial<StoredUi>>(row.ui, {});
+  return ui.shownIds ?? ui.citationIds ?? [];
 }
 
 function previousActionNotes(rows: MessageRow[]): string[] {

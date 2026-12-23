@@ -1,6 +1,6 @@
 import type { ItemMeta } from '@memory-catch/contract';
 import type { CoreContext } from '../context';
-import { DeferJob, PermanentJobError, type JobHandler } from '../jobs/types';
+import { DeferJob, LOW_PRIORITY, PermanentJobError, type JobHandler } from '../jobs/types';
 import { LlmError } from '../llm/errors';
 import { isOutage } from '../llm/health';
 import type { LlmProvider } from '../llm/provider';
@@ -96,8 +96,8 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
       }
       const contentHash = row.text_hash ?? 'no-text';
       if (!payload.force && row.enrich_state === 'done' && row.enriched_hash === contentHash) return;
-      if (row.origin === 'auto' && !payload.force && !settings.captureSettings().understandAuto) {
-        // remembered while reading: stays on this machine (searchable by words and meaning), no model call
+      if (row.origin !== 'manual' && !payload.force && !settings.captureSettings().understandAuto) {
+        // remembered while reading, or imported: stays on this machine (searchable by words and meaning), no model call
         repos.items.update(itemId, { enrich_state: 'skipped', updated_at: clock.now() });
         capture.emitItems([itemId]);
         return;
@@ -151,7 +151,7 @@ export function createEnrichHandler({ ctx, llm, settings, capture }: PipelineDep
       }
       applyEnrichment(ctx, row, result, contentHash);
       // title-only items: re-index with the new summary; others: refresh the card (summary, tags, keywords)
-      scheduler.schedule(row.text ? 'card' : 'embed', { itemId });
+      scheduler.schedule(row.text ? 'card' : 'embed', { itemId, priority: row.origin === 'import' ? LOW_PRIORITY : undefined });
       capture.emitItems([itemId]);
     },
     onFailed(job, error) {

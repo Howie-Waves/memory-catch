@@ -1,36 +1,25 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { CheckCircle2, Download, PlugZap, XCircle } from 'lucide-react';
-import { PROVIDER_PRESETS, findPreset, type EndpointInput, type EndpointPublic, type LlmSlot, type ProviderFormat } from '@memory-catch/contract';
+import { findPreset, PROVIDER_PRESETS } from '@memory-catch/contract/presets';
+import type { EndpointInput, EndpointPublic, LlmSlot, ProviderFormat } from '@memory-catch/contract';
 import { useListModels, useTestLlm } from '../model/useSettings';
 import { Button, Field, Input, Select, Tabs } from '../../../shared/ui';
 import { useT } from '../../../shared/i18n';
 
 function initialState(value: EndpointPublic | null) {
   const preset = value?.preset && findPreset(value.preset) ? value.preset : value ? 'custom' : 'stepfun';
-  const p = findPreset(preset)!;
-  const format: ProviderFormat = value?.format ?? (p.baseUrls.openai !== undefined ? 'openai' : 'anthropic');
+  const known = findPreset(preset)!;
+  const format: ProviderFormat = value?.format ?? (known.baseUrls.openai !== undefined ? 'openai' : 'anthropic');
   return {
     preset,
     format,
-    baseUrl: value?.baseUrl ?? p.baseUrls[format] ?? '',
-    model: value?.model ?? p.suggestedModels[0] ?? '',
+    baseUrl: value?.baseUrl ?? known.baseUrls[format] ?? '',
+    model: value?.model ?? known.suggestedModels[0] ?? '',
   };
 }
 
 /** Provider endpoint editor: preset → format → URL / key / model, with "fetch models" and "test connection". */
-export function EndpointForm({
-  slot,
-  value,
-  saving,
-  onSave,
-  onClear,
-}: {
-  slot: LlmSlot;
-  value: EndpointPublic | null;
-  saving: boolean;
-  onSave: (input: EndpointInput) => void;
-  onClear?: () => void;
-}) {
+export function EndpointForm({ slot, value, saving, onSave, onClear }: { slot: LlmSlot; value: EndpointPublic | null; saving: boolean; onSave: (input: EndpointInput) => void; onClear?: () => void }) {
   const t = useT();
   const listId = useId();
   const [state, setState] = useState(() => initialState(value));
@@ -43,10 +32,11 @@ export function EndpointForm({
   }, [value]);
 
   const preset = findPreset(state.preset) ?? findPreset('custom')!;
-  const formats = (['openai', 'anthropic'] as const).filter((f) => preset.id === 'custom' || preset.baseUrls[f] !== undefined);
+  const formats = (['openai', 'anthropic'] as const).filter((format) => preset.id === 'custom' || preset.baseUrls[format] !== undefined);
   const suggestions = useMemo(() => [...new Set([...(models.data?.models ?? []), ...preset.suggestedModels])], [models.data, preset]);
-  const keyForCalls = apiKey.trim() ? apiKey.trim() : undefined;
-  const valid = /^https?:\/\//.test(state.baseUrl) && state.model.trim().length > 0;
+  const newKey = apiKey.trim() || undefined;
+  const hasUrl = /^https?:\/\//.test(state.baseUrl);
+  const valid = hasUrl && state.model.trim().length > 0;
 
   const choosePreset = (id: string) => {
     const next = findPreset(id)!;
@@ -64,67 +54,64 @@ export function EndpointForm({
     baseUrl: state.baseUrl.trim(),
     model: state.model.trim(),
     preset: state.preset,
-    ...(keyForCalls ? { apiKey: keyForCalls } : {}),
+    ...(newKey ? { apiKey: newKey } : {}),
   });
 
   return (
     <div className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('settings.provider')}>
+        <Field label={t('settings.provider')} hint={preset.note}>
           <Select value={state.preset} onChange={(e) => choosePreset(e.target.value)}>
-            {PROVIDER_PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
+            {PROVIDER_PRESETS.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.label}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label={t('settings.format')}>
-          <Tabs<ProviderFormat>
-            className="self-start"
-            value={state.format}
-            onChange={chooseFormat}
-            options={formats.map((f) => ({ value: f, label: t(f === 'openai' ? 'settings.format.openai' : 'settings.format.anthropic') }))}
-          />
-        </Field>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[13px] font-medium">{t('settings.format')}</span>
+          {formats.length > 1 ? (
+            <Tabs<ProviderFormat>
+              label={t('settings.format')}
+              className="self-start"
+              value={state.format}
+              onChange={chooseFormat}
+              options={formats.map((format) => ({ value: format, label: t(`settings.format.${format}`) }))}
+            />
+          ) : (
+            <span className="flex h-9 items-center text-sm text-muted">{t(`settings.format.${state.format}`)}</span>
+          )}
+        </div>
       </div>
-      {preset.note && <p className="-mt-2 text-xs text-muted">{preset.note}</p>}
       <Field label={t('settings.baseUrl')}>
         <Input value={state.baseUrl} onChange={(e) => setState((s) => ({ ...s, baseUrl: e.target.value }))} placeholder="https://…" spellCheck={false} />
       </Field>
       <Field label={t('settings.apiKey')} hint={value?.hasKey ? t('settings.apiKey.saved', { hint: value.apiKeyHint ?? '' }) : undefined}>
-        <Input
-          type="password"
-          autoComplete="off"
-          value={apiKey}
-          onChange={(e) => setApiKey(e.target.value)}
-          placeholder={value?.hasKey ? '••••••••' : (preset.keyPlaceholder ?? 'sk-…')}
-        />
+        <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={value?.hasKey ? '••••••••' : (preset.keyPlaceholder ?? 'sk-…')} />
       </Field>
-      <Field label={t('settings.model')}>
+      <Field label={t('settings.model')} hint={models.isError ? <span className="text-danger">{models.error.message}</span> : models.data && t('settings.modelsFound', { n: models.data.models.length })}>
         <div className="flex gap-2">
           <Input list={listId} value={state.model} onChange={(e) => setState((s) => ({ ...s, model: e.target.value }))} spellCheck={false} />
           <datalist id={listId}>
-            {suggestions.map((m) => (
-              <option key={m} value={m} />
+            {suggestions.map((model) => (
+              <option key={model} value={model} />
             ))}
           </datalist>
           <Button
             icon={<Download size={14} />}
             loading={models.isPending}
-            disabled={!/^https?:\/\//.test(state.baseUrl)}
-            onClick={() => models.mutate({ format: state.format, baseUrl: state.baseUrl.trim(), apiKey: keyForCalls, slot })}
+            disabled={!hasUrl}
+            onClick={() => models.mutate({ format: state.format, baseUrl: state.baseUrl.trim(), apiKey: newKey, slot })}
           >
             {t('settings.fetchModels')}
           </Button>
         </div>
       </Field>
-      {models.isError && <p className="-mt-2 text-xs text-danger">{models.error.message}</p>}
-      {models.data && <p className="-mt-2 text-xs text-muted">{models.data.models.length} models</p>}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="primary" loading={saving} disabled={!valid} onClick={() => onSave(endpoint())}>
-          {t('settings.save')}
+          {t('common.save')}
         </Button>
         <Button icon={<PlugZap size={14} />} loading={test.isPending} disabled={!valid} onClick={() => test.mutate({ endpoint: endpoint(), slot })}>
           {t('settings.test')}
@@ -135,18 +122,19 @@ export function EndpointForm({
           </Button>
         )}
         {test.data?.ok && (
-          <span className="inline-flex items-center gap-1 text-[13px] text-success">
+          <span role="status" className="inline-flex items-center gap-1 text-[13px] text-success">
             <CheckCircle2 size={14} />
             {t('settings.testOk', { ms: test.data.latencyMs })}
           </span>
         )}
       </div>
       {test.data && !test.data.ok && (
-        <p className="flex items-start gap-1.5 text-[13px] break-words text-danger">
+        <p role="alert" className="flex items-start gap-1.5 text-[13px] break-words text-danger">
           <XCircle size={14} className="mt-0.5 shrink-0" />
           {test.data.error?.message}
         </p>
       )}
+      {test.isError && <p className="text-[13px] text-danger">{test.error.message}</p>}
     </div>
   );
 }

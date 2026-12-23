@@ -9,6 +9,12 @@ export function useItem(id: number) {
   return useQuery({ queryKey: qk.item(id), queryFn: () => api.getItem(id), enabled: Number.isFinite(id), retry: false });
 }
 
+/** Saved pages about the same thing. */
+export function useRelated(id: number, enabled = true) {
+  const api = useApi();
+  return useQuery({ queryKey: qk.related(id), queryFn: async () => api.related(id, 6), enabled: enabled && Number.isFinite(id) });
+}
+
 export function usePatchItem(id: number) {
   const api = useApi();
   const client = useQueryClient();

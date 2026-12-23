@@ -33,6 +33,13 @@ export class CapturesRepo {
     }));
   }
 
+  /** When pages were captured since then, and how the session was started. */
+  since(from: number): { captured_at: number; source: string }[] {
+    return this.db
+      .prepare('SELECT c.captured_at, s.source FROM captures c JOIN sessions s ON s.id = c.session_id WHERE c.captured_at >= ?')
+      .all(from) as { captured_at: number; source: string }[];
+  }
+
   countClosed(): number {
     return this.db.prepare('SELECT COUNT(*) FROM captures WHERE closed = 1').pluck().get() as number;
   }

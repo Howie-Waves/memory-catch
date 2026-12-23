@@ -1,0 +1,66 @@
+/**
+ * Short everyday texts on many subjects. Only used by measure-centres.ts, to find out where an embedding
+ * model puts "any Chinese text" and "any English text" (their average, regardless of the subject).
+ */
+export const ZH_PASSAGES = [
+  '周末的天气以多云为主，气温在十五到二十二度之间，早晚温差较大，出门记得带一件外套。',
+  '这家面馆开在老街尽头，汤头是用猪骨和鸡架熬了六个小时，面条劲道，辣油要另外加。',
+  '学校图书馆的开放时间调整为早上八点到晚上十点，考试周延长到凌晨一点，自习座位需要提前预约。',
+  '高血压患者应当限制盐的摄入，每天不超过五克，并坚持测量血压，不要自行停药。',
+  '新款电动车的续航里程达到六百公里，快充三十分钟可以补充百分之八十的电量，价格比上一代便宜两万元。',
+  '唐代的长安城有一百零八坊，东西两市是贸易中心，来自西域的商人带来了香料和宝石。',
+  '孩子不愿意写作业时，先问清楚是不会还是不想，把任务拆成十五分钟一段，会比催促有效。',
+  '这部电影讲述了一位退休教师寻找失散学生的故事，节奏缓慢，但结尾的长镜头很有力量。',
+  '基金定投的意义在于平滑买入成本，而不是保证收益，投资前要先留出半年的生活费。',
+  '给阳台上的绣球浇水要等土表面干了再浇透，夏天避免正午暴晒，花后及时修剪。',
+  '公司年会定在下个月第二个周五，地点在城东酒店三楼宴会厅，请各部门在本周内提交节目单。',
+  '跑步时膝盖外侧疼痛多半与髂胫束有关，减少跑量，加强臀部力量训练，两周后再逐步恢复。',
+  '本文实现了一个简单的登录页面，前端提交账号，后端校验之后返回令牌，并在本地保存。',
+  '租房合同里要写明押金退还的条件、维修责任和提前退租的违约金，看房时拍照留底。',
+  '木星是太阳系中最大的行星，它的大红斑是一场持续了数百年的风暴，直径比地球还大。',
+  '国家统计局公布的数据显示，上个月居民消费价格同比上涨零点三个百分点，食品价格有所回落。',
+  '这个教程从安装开始讲起，介绍变量、循环和函数，每一节后面都有练习题和参考答案。',
+  '她在演讲里说，团队最难的不是解决问题，而是对什么是问题达成一致。',
+  '高铁票可以在开车前十五天购买，退票手续费按照距离发车时间的长短分为三档。',
+  '会议纪要：确定首页改版的时间表，设计稿周三前完成，开发两周，下个月初上线。',
+  '小提琴初学者最容易忽视的是右手，弓要与弦保持垂直，速度均匀，声音才会干净。',
+  '这款洗碗机噪音很小，容量适合三口之家，缺点是烘干效果一般，塑料碗上总会留水珠。',
+  '法院认为，被告未按合同约定交付货物，应当返还货款并支付利息，驳回原告的其他诉讼请求。',
+  '为了减少食物浪费，社区在门口放了一个共享冰箱，居民可以把吃不完的蔬菜放进去。',
+];
+export const EN_PASSAGES = [
+  'The weekend will be mostly cloudy with highs around twenty degrees. Bring a jacket if you plan to be out after sunset.',
+  'This noodle shop at the end of the old street simmers its broth for six hours. The chili oil is served on the side.',
+  'The library is open from eight in the morning until ten at night, and until one during exam weeks. Seats must be booked in advance.',
+  'People with high blood pressure should limit salt, measure their pressure regularly and never stop medication on their own.',
+  'The new electric car travels six hundred kilometres on a charge and regains eighty percent in half an hour of fast charging.',
+  'In the seventh century the capital had two great markets, where merchants from the west sold spices and precious stones.',
+  'When a child refuses to do homework, find out whether they cannot or do not want to, and split the work into short sessions.',
+  'The film follows a retired teacher who looks for a student she lost touch with. It is slow, but the final shot is powerful.',
+  'Investing a fixed amount every month smooths the purchase price but does not guarantee a profit. Keep six months of expenses first.',
+  'Water hydrangeas once the surface of the soil is dry, avoid the midday sun in summer and prune them after they bloom.',
+  'The company party takes place on the second Friday of next month in the banquet hall on the third floor.',
+  'Pain on the outside of the knee while running often comes from the iliotibial band. Reduce mileage and strengthen the hips.',
+  'This tutorial builds a simple login page. The browser submits the account, the server checks it and returns a token.',
+  'A rental contract should state when the deposit is returned, who pays for repairs and what happens if you leave early.',
+  'Jupiter is the largest planet in the solar system. Its great red spot is a storm that has lasted for centuries.',
+  'Consumer prices rose by three tenths of a percent last month, according to official figures, while food prices fell slightly.',
+  'The course starts with installation and covers variables, loops and functions. Every section ends with exercises.',
+  'In her talk she said that the hardest part of teamwork is agreeing on what the problem is.',
+  'Train tickets go on sale fifteen days before departure, and the refund fee depends on how early you cancel.',
+  'Minutes of the meeting: the redesign of the home page is planned for next month, with the drafts due on Wednesday.',
+  'Beginners on the violin tend to neglect the right hand. Keep the bow perpendicular to the strings and the speed even.',
+  'This dishwasher is quiet and large enough for a family of three, although plastic bowls never come out completely dry.',
+  'The court found that the defendant had failed to deliver the goods and ordered the payment to be returned with interest.',
+  'To reduce food waste, the neighbourhood put a shared fridge at the entrance where residents leave vegetables they will not use.',
+];
+export const ZH_QUERIES = [
+  '周末天气怎么样', '哪家面馆好吃', '图书馆开放时间', '高血压能不能吃咸的', '电动车续航多少', '唐朝的首都在哪里', '孩子不写作业怎么办', '讲老师和学生的电影',
+  '基金定投靠谱吗', '绣球多久浇一次水', '年会在哪里举办', '跑步膝盖疼', '登录页面怎么写', '租房合同注意事项', '最大的行星', '物价涨了多少',
+  '编程入门教程', '团队合作的演讲', '高铁退票手续费', '首页改版时间表', '小提琴右手练习', '洗碗机推荐', '合同纠纷 判决', '减少食物浪费的办法',
+];
+export const EN_QUERIES = [
+  'weekend weather forecast', 'best noodle shop', 'library opening hours', 'can I eat salt with high blood pressure', 'electric car range', 'ancient capital markets', 'child refuses homework', 'film about a teacher and a student',
+  'is monthly investing worth it', 'how often to water hydrangeas', 'where is the company party', 'knee pain while running', 'build a login page', 'rental contract checklist', 'largest planet', 'how much did prices rise',
+  'beginner programming course', 'talk about teamwork', 'train ticket refund fee', 'home page redesign schedule', 'violin bow technique', 'quiet dishwasher', 'court ruling on undelivered goods', 'ways to reduce food waste',
+];

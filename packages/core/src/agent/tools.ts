@@ -1,12 +1,14 @@
-import { ItemKind, type AgentAction, type ItemMeta, type OpenTab } from '@memory-catch/contract';
+import { ItemKind, type AgentAction, type HistoryEntry, type ItemMeta, type ItemSummary, type OpenTab } from '@memory-catch/contract';
 import { z } from 'zod';
+import type { InsightsService } from '../insights/insights.service';
+import type { TopicsService } from '../insights/topics.service';
 import type { Repos } from '../repo';
+import { parseDateBound } from '../repo/filters';
 import { parseJson } from '../repo/rows';
 import type { SearchService } from '../search/search.service';
 import type { ItemsService } from '../services/items.service';
 import type { SessionsService } from '../services/sessions.service';
 import type { HistoryService } from '../services/history.service';
-import { queryTerms } from '../text/segment';
 import { toIso } from '../util/clock';
 import { newId } from '../util/ids';
 import type { LlmToolSpec } from '../llm/types';
@@ -20,7 +22,11 @@ export interface ToolRuntime {
   openTabs: OpenTab[] | undefined;
   /** The browser history mirror (pages visited, also ones never saved). */
   history: HistoryService;
+  topics: TopicsService;
+  insights: InsightsService;
   proposeAction(action: AgentAction): void;
+  /** Notes which saved pages the model has been shown: only those can be cited. */
+  shown(ids: number[]): void;
 }
 
 export interface ToolOutput {
@@ -39,21 +45,17 @@ export interface AgentTool<I = any> {
 
 const DateTime = z.string().max(64).describe('ISO 8601 date or date-time with offset, e.g. 2026-11-23T00:00:00+08:00');
 
-function compactItem(item: {
-  id: number;
-  title: string;
-  url: string;
-  domain: string;
-  kind: string | null;
-  lastCapturedAt: string;
-  summary: string | null;
-  tags: string[];
-  note: string | null;
-  origin?: 'manual' | 'auto';
-}) {
+const SAVED_BY: Partial<Record<ItemSummary['origin'], string>> = {
+  auto: 'remembered automatically while the user read it',
+  import: 'imported bookmark',
+};
+
+function compactItem(item: ItemSummary) {
+  const savedBy = SAVED_BY[item.origin];
   return {
     id: item.id,
-    ...(item.origin === 'auto' ? { savedBy: 'remembered automatically while the user read it' } : {}),
+    ...(savedBy ? { savedBy } : {}),
+    ...(item.status === 'archived' ? { archived: true } : {}),
     title: item.title,
     url: item.url,
     domain: item.domain,
@@ -65,6 +67,18 @@ function compactItem(item: {
   };
 }
 
+function compactVisit(entry: HistoryEntry) {
+  return {
+    historyId: entry.id,
+    title: entry.title,
+    url: entry.url,
+    domain: entry.domain,
+    lastVisitAt: entry.lastVisitAt,
+    visits: entry.visitCount,
+    ...(entry.itemId !== null ? { savedAsItem: entry.itemId } : {}),
+  };
+}
+
 function define<I>(tool: AgentTool<I>): AgentTool<I> {
   return tool;
 }
@@ -73,8 +87,8 @@ const searchMemories = define({
   name: 'search_memories',
   description:
     'Search the user\'s saved pages (hybrid keyword + semantic search over titles, summaries, tags, notes and full text). ' +
-    'Call it several times with different phrasings (Chinese and English terms, synonyms) when the first try is weak. ' +
-    'Returns items with an id to cite as [#id].',
+    'Chinese and English words for the same thing are matched with each other; still try another phrasing when the first try is weak. ' +
+    'Returns items with an id to cite as [#id], and `unsavedPages`: matching pages from the browser history that were never saved.',
   schema: z.object({
     query: z.string().min(1).max(300).describe('Search terms or a short description of what the page is about'),
     kinds: z.array(ItemKind).max(10).optional().describe('Only these kinds of pages'),
@@ -83,7 +97,6 @@ const searchMemories = define({
     from: DateTime.optional().describe('Captured at or after this time'),
     to: DateTime.optional().describe('Captured at or before this time'),
     limit: z.number().int().min(1).max(20).optional(),
-    includeArchived: z.boolean().optional(),
   }),
   label: (input) => `搜索：${input.query}`,
   async run(input, rt) {
@@ -94,22 +107,31 @@ const searchMemories = define({
       domain: input.domain,
       from: input.from,
       to: input.to,
-      status: input.includeArchived ? 'all' : 'active',
       limit: input.limit ?? 8,
     });
+    // pages the user only visited: worth knowing when the library has little to offer
+    const visits = res.hits.length < 3 || res.loose ? res.history.slice(0, 5).map(compactVisit) : [];
+    const unsaved = visits.length ? { unsavedPages: visits, unsavedNote: 'No saved content: do not cite these; offer them with propose_open(historyIds).' } : {};
     if (!res.hits.length) {
       const total = rt.repos.items.countByStatus().total;
       return {
         content: {
           results: [],
           libraryTotal: total,
+          ...unsaved,
           ...(total === 0 ? { note: 'The library is empty: nothing has been saved or remembered yet. Do not search again; try search_history instead.' } : {}),
         },
-        summary: total === 0 ? '资料库还是空的' : '没有找到',
+        summary: visits.length ? `收藏里没有，浏览历史里有 ${visits.length} 条` : total === 0 ? '资料库还是空的' : '没有找到',
       };
     }
+    rt.shown(res.hits.map((hit) => hit.item.id));
     return {
-      content: { results: res.hits.map((hit) => ({ ...compactItem(hit.item), snippet: hit.snippet })) },
+      content: {
+        results: res.hits.map((hit) => ({ ...compactItem(hit.item), snippet: hit.snippet })),
+        ...(res.relaxed ? { note: 'Nothing matched the time, site or tag in the query; these match the other words only. Tell the user.' } : {}),
+        ...(res.loose ? { caution: 'None of these contain the words; they are only close in meaning and may be unrelated.' } : {}),
+        ...unsaved,
+      },
       summary: `找到 ${res.hits.length} 条`,
     };
   },
@@ -127,8 +149,8 @@ const listMemories = define({
     tags: z.array(z.string().max(40)).max(10).optional(),
     domain: z.string().max(200).optional(),
     sessionId: z.number().int().optional().describe('Only pages from this capture session'),
+    topicId: z.number().int().optional().describe('Only pages of this topic (ids from get_library_overview)'),
     limit: z.number().int().min(1).max(30).optional(),
-    includeArchived: z.boolean().optional(),
   }),
   label: () => '按时间浏览收藏',
   async run(input, rt) {
@@ -139,28 +161,14 @@ const listMemories = define({
       tag: input.tags,
       domain: input.domain,
       sessionId: input.sessionId,
-      status: input.includeArchived ? 'all' : 'active',
+      topicId: input.topicId,
+      status: 'all',
       limit: input.limit ?? 15,
     });
+    rt.shown(res.items.map((item) => item.id));
     return { content: { items: res.items.map(compactItem), more: res.nextCursor !== null }, summary: `列出 ${res.items.length} 条` };
   },
 });
-
-function relevantPassages(rt: ToolRuntime, itemId: number, focus: string): string[] {
-  const chunks = rt.repos.chunks.forItem(itemId);
-  const terms = queryTerms(focus);
-  if (!terms.length) return chunks.slice(0, 2).map((c) => c.text);
-  return chunks
-    .map((chunk) => {
-      const lower = chunk.text.toLowerCase();
-      return { chunk, score: terms.reduce((sum, term) => sum + (lower.split(term).length - 1), 0) };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .sort((a, b) => a.chunk.idx - b.chunk.idx)
-    .map((x) => x.chunk.text);
-}
 
 const getMemory = define({
   name: 'get_memory',
@@ -177,7 +185,8 @@ const getMemory = define({
     if (!row) return { content: { error: `item ${input.id} does not exist` }, summary: '条目不存在', isError: true };
     const [item] = rt.items.summaries([input.id]);
     const meta = parseJson<ItemMeta>(row.meta, {});
-    const passages = input.focus ? relevantPassages(rt, input.id, input.focus) : [];
+    const passages = input.focus ? await rt.search.passages(input.id, input.focus) : [];
+    rt.shown([input.id]);
     return {
       content: {
         ...compactItem(item!),
@@ -191,6 +200,19 @@ const getMemory = define({
   },
 });
 
+const findRelated = define({
+  name: 'find_related',
+  description: 'Saved pages that are close in meaning to one saved page, best first. Use it for "anything else like this?" or to gather sources on the same subject.',
+  schema: z.object({ id: z.number().int().describe('Item id from a previous result'), limit: z.number().int().min(1).max(12).optional() }),
+  label: (input) => `找和 [#${input.id}] 相关的`,
+  async run(input, rt) {
+    if (!rt.repos.items.getSummaryRow(input.id)) return { content: { error: `item ${input.id} does not exist` }, summary: '条目不存在', isError: true };
+    const { related } = rt.insights.related(input.id, { limit: input.limit ?? 6 });
+    rt.shown(related.map(({ item }) => item.id));
+    return { content: { results: related.map(({ item, score }) => ({ ...compactItem(item), closeness: score })) }, summary: related.length ? `找到 ${related.length} 条` : '没有相近的' };
+  },
+});
+
 const listSessions = define({
   name: 'list_sessions',
   description: 'List capture sessions (batches of tabs the user caught together), newest first, with a few sample titles each.',
@@ -198,6 +220,7 @@ const listSessions = define({
   label: () => '查看收纳批次',
   async run(input, rt) {
     const res = rt.sessions.list({ from: input.from, to: input.to, limit: input.limit ?? 8, previewSize: 5 });
+    rt.shown(res.sessions.flatMap((s) => s.preview.map((p) => p.id)));
     return {
       content: {
         sessions: res.sessions.map((s) => ({
@@ -215,7 +238,7 @@ const listSessions = define({
 
 const overview = define({
   name: 'get_library_overview',
-  description: 'Overview of the whole library: counts per kind, most used tags and sites, and recent capture sessions.',
+  description: 'Overview of the whole library: counts per kind, topics found automatically, most used tags and sites, and recent capture sessions.',
   schema: z.object({}),
   label: () => '查看资料库概况',
   async run(_input, rt) {
@@ -226,6 +249,7 @@ const overview = define({
       content: {
         totals: counts,
         kinds: facets.kinds,
+        topics: rt.topics.list().topics.slice(0, 20).map((t) => ({ id: t.id, name: t.name, pages: t.itemCount, lastAt: t.lastAt })),
         topTags: facets.tags.slice(0, 25),
         topDomains: facets.domains.slice(0, 12),
         recentSessions: recent.sessions.map((s) => ({ id: s.id, name: s.name, createdAt: s.createdAt, itemCount: s.itemCount })),
@@ -243,7 +267,7 @@ const updateMemories = define({
     addTags: z.array(z.string().min(1).max(40)).max(10).optional(),
     removeTags: z.array(z.string().min(1).max(40)).max(10).optional(),
     archive: z.boolean().optional().describe('true = archive, false = move back to the active library'),
-    note: z.string().max(2000).optional().describe('Replaces the note of every listed item'),
+    note: z.string().max(2000).optional().describe('Added to the note of every listed item (what the user wrote before stays)'),
   }),
   label: (input) => `整理 ${input.ids.length} 条收藏`,
   async run(input, rt) {
@@ -252,7 +276,9 @@ const updateMemories = define({
     if (input.addTags?.length) rt.items.bulk({ ids: existing, action: 'add_tags', tags: input.addTags });
     if (input.removeTags?.length) rt.items.bulk({ ids: existing, action: 'remove_tags', tags: input.removeTags });
     if (input.archive !== undefined) rt.items.bulk({ ids: existing, action: input.archive ? 'archive' : 'unarchive' });
-    if (input.note !== undefined) for (const id of existing) rt.items.patch(id, { note: input.note });
+    if (input.note?.trim()) {
+      for (const item of rt.items.summaries(existing)) rt.items.patch(item.id, { note: item.note ? `${item.note}\n${input.note.trim()}` : input.note.trim() });
+    }
     return { content: { updated: existing.length, missing: input.ids.filter((id) => !existing.includes(id)) }, summary: `已整理 ${existing.length} 条` };
   },
 });
@@ -272,8 +298,8 @@ const searchHistory = define({
   label: (input) => (input.query ? `搜索浏览历史：${input.query}` : '查看最近的浏览历史'),
   async run(input, rt) {
     const hits = rt.history.search(input.query, {
-      from: input.from ? Date.parse(input.from) : undefined,
-      to: input.to ? Date.parse(input.to) : undefined,
+      from: parseDateBound(input.from, 'start'),
+      to: parseDateBound(input.to, 'end'),
       limit: input.limit ?? 8,
     });
     if (!hits.length) {
@@ -288,15 +314,7 @@ const searchHistory = define({
     }
     return {
       content: {
-        results: hits.map((hit) => ({
-          historyId: hit.id,
-          title: hit.title,
-          url: hit.url,
-          domain: hit.domain,
-          lastVisitAt: hit.lastVisitAt,
-          visits: hit.visitCount,
-          ...(hit.itemId !== null ? { savedAsItem: hit.itemId } : {}),
-        })),
+        results: hits.map(compactVisit),
         note: 'History pages have no saved content; do not cite them with [#…]. Offer them with propose_open(historyIds).',
       },
       summary: `找到 ${hits.length} 条浏览记录`,
@@ -367,6 +385,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   searchHistory,
   listMemories,
   getMemory,
+  findRelated,
   listSessions,
   overview,
   updateMemories,

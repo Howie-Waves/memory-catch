@@ -39,6 +39,9 @@ function topTerms(text: string, n: number): string[] {
 
 function sentences(text: string): string[] {
   return text
+    .replace(/^#{1,6} .*$/gm, '')
+    .replace(/^\s*(?:[-*+>]|\d+\.)\s+/gm, '')
+    .replace(/[*`|]/g, '')
     .split(/(?<=[。！？!?.])\s*/)
     .map((s) => s.trim())
     .filter((s) => s.length > 8);
@@ -86,6 +89,7 @@ export class RuleBasedLlm implements LlmClient {
       const terms = topTerms(lastUserText(request.messages), 2);
       return { role: 'assistant', content: terms.length ? `${terms.join(' · ')} 相关资料` : '一组网页' };
     }
+    if (request.system.startsWith(TASK_MARKERS.topicName)) return { role: 'assistant', content: /初步名字：(.*)/.exec(lastUserText(request.messages))?.[1] ?? '' };
     if (request.system.startsWith(TASK_MARKERS.connectionTest)) return { role: 'assistant', content: 'OK' };
     return this.chat(request);
   }

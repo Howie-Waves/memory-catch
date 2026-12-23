@@ -30,6 +30,9 @@ export interface JobRunnerOptions {
 
 const DEFAULT_CONCURRENCY: Record<JobLane, number> = { extract: 3, llm: 2, embed: 1 };
 const DEFAULT_BACKOFF = [5_000, 30_000, 120_000];
+/** Finished jobs are only kept for looking at recent problems. */
+const KEEP_DONE_MS = 24 * 60 * 60 * 1000;
+const KEEP_FAILED_MS = 30 * KEEP_DONE_MS;
 
 /**
  * Persistent background job runner. Jobs live in SQLite, so captures that are
@@ -45,7 +48,7 @@ export class JobRunner implements JobScheduler {
   private readonly inflight = new Set<Promise<void>>();
   private timer: NodeJS.Timeout | undefined;
   private started = false;
-  private pumping = false;
+  private kicked = false;
 
   constructor(private readonly opts: JobRunnerOptions) {
     for (const handler of opts.handlers ?? []) this.register(handler);
@@ -63,7 +66,7 @@ export class JobRunner implements JobScheduler {
     const id = this.opts.jobs.enqueue(
       {
         type,
-        priority: JOB_PRIORITY[type],
+        priority: options.priority ?? JOB_PRIORITY[type],
         itemId: options.itemId ?? null,
         sessionId: options.sessionId ?? null,
         payload: options.payload,
@@ -72,7 +75,7 @@ export class JobRunner implements JobScheduler {
       },
       now,
     );
-    if (id !== null) this.kick();
+    this.kick();
     return id;
   }
 
@@ -91,15 +94,25 @@ export class JobRunner implements JobScheduler {
     await Promise.allSettled([...this.inflight]);
   }
 
+  /** Forgets jobs that finished long ago. */
+  prune(): number {
+    const now = this.opts.clock.now();
+    return this.opts.jobs.prune({ done: now - KEEP_DONE_MS, failed: now - KEEP_FAILED_MS });
+  }
+
   /** Runs waiting jobs of these types now instead of at their scheduled time. */
   wake(types: JobType[]): void {
     if (this.opts.jobs.advance(types, this.opts.clock.now())) this.kick();
   }
 
-  /** Wakes the runner (call after enqueueing outside of schedule()). */
+  /** Wakes the runner (call after enqueueing outside of schedule()). Once is enough for any number of new jobs. */
   kick(): void {
-    if (!this.started) return;
-    setImmediate(() => this.pump());
+    if (!this.started || this.kicked) return;
+    this.kicked = true;
+    setImmediate(() => {
+      this.kicked = false;
+      this.pump();
+    });
   }
 
   /** Runs jobs until none are ready (respecting the clock). Test helper; works without start(). */
@@ -117,13 +130,8 @@ export class JobRunner implements JobScheduler {
   }
 
   private pump(): void {
-    if (!this.started || this.pumping) return;
-    this.pumping = true;
-    try {
-      this.fill();
-    } finally {
-      this.pumping = false;
-    }
+    if (!this.started) return;
+    this.fill();
     this.scheduleWake();
   }
 
@@ -171,7 +179,9 @@ export class JobRunner implements JobScheduler {
     } catch (error) {
       const message = errorMessage(error);
       const now = clock.now();
-      if (error instanceof DeferJob) {
+      if (jobs.requeueIfAsked(job.id, now)) {
+        logger.debug(`任务 ${job.type}#${job.id} 运行期间又有了新的请求，重新开始：${message}`);
+      } else if (error instanceof DeferJob) {
         // not a failure: give back the attempt
         jobs.retry(job.id, message, now + error.delayMs, now);
         this.refundAttempt(job.id);

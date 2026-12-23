@@ -7,6 +7,8 @@ const EVENT_TYPES: ServerEventType[] = [
   'jobs.status',
   'embedder.status',
   'settings.changed',
+  'topics.updated',
+  'extensions.changed',
 ];
 
 export interface ServerEventsOptions {

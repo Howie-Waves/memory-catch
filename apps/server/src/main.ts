@@ -1,12 +1,18 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { serve } from '@hono/node-server';
-import { createCore, createLogger } from '@memory-catch/core';
+import { MCP_PATH } from '@memory-catch/contract';
+import { createCore, createLogger, MacKeychain } from '@memory-catch/core';
 import { createApp } from './app';
 import { loadConfig, VERSION } from './config';
 
 const config = loadConfig();
 const logger = createLogger(config.logLevel);
-mkdirSync(config.dataDir, { recursive: true });
+mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+try {
+  chmodSync(config.dataDir, 0o700); // folders from earlier versions could be read by other accounts
+} catch {
+  // not our folder, or a file system without permissions
+}
 
 const core = createCore({
   dataDir: config.dataDir,
@@ -17,6 +23,8 @@ const core = createCore({
   fakeLlm: config.fakeLlm,
   hfEndpoint: config.hfEndpoint,
   extensionDir: config.extensionDir,
+  mcpUrl: `http://localhost:${config.port}${MCP_PATH}`,
+  vault: new MacKeychain({ scope: config.dataDir }),
 });
 const app = createApp(core, { port: config.port, version: VERSION, webDir: config.webDir, dev: config.dev, logger });
 

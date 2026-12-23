@@ -1,5 +1,7 @@
 export * from './common';
+export * from './history';
 export * from './items';
+export * from './insights';
 export * from './captures';
 export * from './sessions';
 export * from './chat';
@@ -9,7 +11,7 @@ export * from './events';
 export * from './bridge';
 export * from './presets';
 export * from './data';
-export * from './history';
+export * from './pairing';
 export * from './rules';
 export * from './routes';
 export * from './openapi';

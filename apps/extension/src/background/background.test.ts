@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@memory-catch/client';
-import type { CaptureRequestInput } from '@memory-catch/contract';
+import type { CaptureRequestInput, PageWatchState, SettingsUpdateInput } from '@memory-catch/contract';
 import { createChromeMock, type MockTab } from '../test/chrome-mock';
+import type { FoundPage, PopupStatus } from '../shared/messages';
 import { DEFAULT_SETTINGS } from '../shared/settings';
 import { CaptureEngine } from './capture';
+import { DEFAULT_CAPTURE_CONFIG } from './capture-config';
+import { Finder } from './find';
 import { MessageRouter } from './router';
 import { isIdleTab, looksLikePdfUrl } from './tabs';
 import { Wal } from './wal';
@@ -11,14 +14,27 @@ import { Wal } from './wal';
 const SERVER = DEFAULT_SETTINGS.serverUrl;
 
 function fakeApi() {
-  const state = { online: true, requests: [] as CaptureRequestInput[], uploads: [] as { itemId: number; size: number }[] };
+  const state = {
+    online: true,
+    /** What the service says instead of taking a page. */
+    refuse: (_url: string): ApiError | string | null => null,
+    requests: [] as CaptureRequestInput[],
+    uploads: [] as { itemId: number; size: number }[],
+  };
   const api = {
     async capture(request: CaptureRequestInput) {
       if (!state.online) throw new ApiError(0, 'network', '无法连接到 Memory-Catch 服务');
+      const answers = request.tabs.map((tab) => state.refuse(tab.url));
+      const error = answers.find((answer) => answer instanceof ApiError);
+      if (error) throw error;
       state.requests.push(structuredClone(request));
       return {
         sessionId: 42,
-        results: request.tabs.map((tab, index) => ({ index, itemId: 100 + index, status: 'created' as const, needsPdfUpload: tab.content.kind === 'pdf' })),
+        results: request.tabs.map((tab, index) => {
+          const reason = answers[index] as string | null;
+          if (reason) return { index, itemId: null, status: 'skipped' as const, needsPdfUpload: false, reason };
+          return { index, itemId: 100 + index, status: 'created' as const, needsPdfUpload: tab.content.kind === 'pdf' };
+        }),
       };
     },
     async uploadPdf(itemId: number, bytes: ArrayBuffer | Blob | Uint8Array) {
@@ -39,6 +55,7 @@ function setup(tabs: MockTab[], extract?: Parameters<typeof createChromeMock>[0]
       : new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]), { headers: { 'content-type': 'application/pdf' } }),
   );
   let n = 0;
+  const safe: number[] = [];
   const engine = new CaptureEngine({
     chrome: mock.chrome,
     wal,
@@ -47,20 +64,41 @@ function setup(tabs: MockTab[], extract?: Parameters<typeof createChromeMock>[0]
     fetchImpl: fetchImpl as typeof fetch,
     extractTimeoutMs: 30,
     uuid: () => `uuid-${++n}`,
+    onSafe: (tabs) => safe.push(...tabs.map((tab) => tab.id!)),
   });
+  const config = { ...DEFAULT_CAPTURE_CONFIG };
+  const watched = { state: 'reading' as PageWatchState, secondsLeft: 12 as number | null };
+  const opened: number[] = [];
+  const found = { hits: [] as { item: object }[], history: [] as object[], terms: [] as string[] };
+  const fullApi = {
+    getSession: async (id: number) =>
+      ({ id, name: '论文', items: state.requests.flatMap((r) => r.tabs).map((t, i) => ({ id: 100 + i, url: t.url })) }) as never,
+    pageContext: async ({ url }: { url: string }) => ({ item: url.includes('saved') ? { id: 7, lastCapturedAt: '2026-11-28T08:00:00.000Z' } : null, related: [], excluded: false }) as never,
+    getSettings: async () => ({ capture: config }) as never,
+    updateSettings: async (update: SettingsUpdateInput) => ({ capture: { ...config, ...update.capture } }) as never,
+    search: async () => found as never,
+    markOpened: async (id: number) => {
+      opened.push(id);
+      return {} as never;
+    },
+  };
   const router = new MessageRouter({
     chrome: mock.chrome,
     engine,
     wal,
+    reading: { watch: async () => watched },
+    config: {
+      get: async () => config,
+      put: async (fresh) => void Object.assign(config, fresh),
+    },
+    finder: new Finder({ chrome: mock.chrome, serverUrl: async () => SERVER, apiFor: () => fullApi }),
+    rememberedToday: async () => 8,
     getSettings: async () => DEFAULT_SETTINGS,
-    checkServer: async () => ({ online: state.online, llmConfigured: true }),
-    apiFor: () => ({
-      getSession: async (id: number) =>
-        ({ id, name: '论文', items: state.requests.flatMap((r) => r.tabs).map((t, i) => ({ id: 100 + i, url: t.url })) }) as never,
-    }),
+    checkServer: async () => ({ state: state.online ? 'online' : 'offline', llmConfigured: true }),
+    apiFor: () => fullApi,
     now: () => Date.UTC(2026, 10, 30),
   });
-  return { mock, wal, state, engine, router, fetchImpl };
+  return { mock, wal, state, engine, router, fetchImpl, safe, config, watched, opened, found };
 }
 
 const tab = (id: number, url: string, extra: Partial<MockTab> = {}): MockTab => ({ id, windowId: 1, url, title: `Tab ${id}`, ...extra });
@@ -104,6 +142,43 @@ describe('CaptureEngine', () => {
     expect(await wal.count()).toBe(0);
   });
 
+  it('closes only what the service took', async () => {
+    const { mock, engine, state, safe } = setup([tab(1, 'https://example.com/a'), tab(2, 'https://example.com/odd'), tab(3, 'https://keep.me')]);
+    state.refuse = (url) => (url.endsWith('/odd') ? 'restricted' : null);
+    const outcome = await engine.captureTabs(mock.openTabs().slice(0, 2), { source: 'window', close: true });
+    expect(outcome).toMatchObject({ captured: 1, closed: 1, skipped: [{ url: 'https://example.com/odd', reason: 'restricted' }] });
+    expect(mock.openTabs().map((t) => t.id)).toEqual([2, 3]);
+    expect(safe).toEqual([1]);
+  });
+
+  it('keeps the link of a page the service cannot read, and does not let it hold up the others', async () => {
+    const { mock, engine, state, wal } = setup([tab(1, 'https://example.com/a'), tab(2, 'https://example.com/broken'), tab(3, 'https://example.com/c')]);
+    // a page whose text the service does not accept; its bare link is fine
+    state.refuse = (url) => (url.endsWith('/broken') && state.requests.length < 2 ? new ApiError(400, 'bad_request', '内容不对') : null);
+    expect(await engine.captureTabs(mock.openTabs().slice(), { source: 'window', close: true })).toMatchObject({ queued: true, closed: 3 });
+    await engine.flushPending(); // one by one from now on
+    expect(await wal.count()).toBe(3);
+    await engine.flushPending();
+    expect(state.requests.map((r) => r.tabs.map((t) => t.url))).toEqual([['https://example.com/a'], ['https://example.com/c']]);
+    await engine.flushPending();
+    expect(state.requests[2]).toMatchObject({ clientSessionKey: 'uuid-1', tabs: [{ url: 'https://example.com/broken', content: { kind: 'unavailable' } }] });
+    expect(await wal.count()).toBe(0);
+  });
+
+  it('waits until the extension has been allowed, and does not collect pages without end meanwhile', async () => {
+    const { mock, engine, state, wal } = setup([tab(1, 'https://example.com/a')]);
+    let asked = 0;
+    state.refuse = () => (asked++, new ApiError(403, 'extension_not_paired', '还没有得到允许'));
+    await engine.captureTabs(mock.openTabs().slice(), { source: 'tab', close: false });
+    for (let i = 0; i < 302; i++) await engine.captureTabs(mock.openTabs().slice(), { source: 'auto', close: false });
+    const waiting = await wal.list();
+    expect(waiting).toHaveLength(301);
+    expect(waiting.filter((entry) => entry.source === 'tab')).toHaveLength(1); // what the user asked for is never let go
+    asked = 0;
+    expect(await engine.flushPending()).toEqual({ flushed: 0, failed: 1 });
+    expect(asked).toBe(1);
+  });
+
   it('splits large captures into batches under one session key', async () => {
     const tabs = Array.from({ length: 25 }, (_, i) => tab(i + 1, `https://example.com/${i}`));
     const { mock, engine, state } = setup(tabs);
@@ -143,11 +218,74 @@ describe('CaptureEngine', () => {
 
 describe('MessageRouter', () => {
   const trusted = { id: 'ext-id', url: `${SERVER}/chat`, tab: { windowId: 1 } as chrome.tabs.Tab };
+  const popup = { id: 'ext-id', url: 'chrome-extension://ext-id/popup/popup.html' };
 
   it('rejects bridge calls from other pages', async () => {
     const { router } = setup([]);
     const reply = await router.handle({ kind: 'bridge', method: 'getInfo', params: {} }, { id: 'ext-id', url: 'https://evil.example/' });
     expect(reply).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+
+  it('takes what the popup may do from the extension only, not from a page', async () => {
+    const { router, state } = setup([tab(1, 'https://example.com/a', { active: true })]);
+    for (const sender of [trusted, { id: 'ext-id', url: 'https://evil.example/' }, { id: 'other', url: 'chrome-extension://ext-id/popup/popup.html' }]) {
+      expect(await router.handle({ kind: 'popup.catch', scope: 'window', close: true, windowId: 1 }, sender)).toEqual({ ok: false, error: 'forbidden' });
+    }
+    expect(state.requests).toEqual([]);
+  });
+
+  it('tells the side panel about the page next to it', async () => {
+    const { router, mock } = setup([tab(1, 'https://example.com/a', { active: true }), tab(2, `${SERVER}/`), tab(3, 'https://secret.example', { incognito: true })]);
+    const ask = async () => (await router.handle({ kind: 'bridge', method: 'getActiveTab', params: {}, windowId: 1 }, popup)) as { result: object };
+    expect((await ask()).result).toMatchObject({ tab: { tabId: 1, url: 'https://example.com/a' }, state: 'reading', secondsLeft: 12 });
+    for (const id of [2, 3]) {
+      await mock.chrome.tabs.update(id, { active: true });
+      expect((await ask()).result).toEqual({ tab: null, state: 'unsupported', secondsLeft: null });
+    }
+    expect(await router.handle({ kind: 'panel.status' }, popup)).toEqual({ server: 'online', serverUrl: SERVER });
+  });
+
+  it('shows the popup the page in front, what is recorded, and lets it pause and leave out sites', async () => {
+    const { router, config } = setup([tab(1, 'https://www.bank.example/account', { active: true })]);
+    const status = async () => (await router.handle({ kind: 'popup.status', windowId: 1 }, popup)) as PopupStatus;
+    expect(await status()).toMatchObject({ server: 'online', recording: 'on', rememberedToday: 8, page: { host: 'bank.example', state: 'reading', secondsLeft: 12 } });
+
+    expect(await router.handle({ kind: 'popup.pause', until: '2026-11-30T09:00:00.000Z' }, popup)).toEqual({ ok: true });
+    expect(await status()).toMatchObject({ recording: 'paused', pausedUntil: '2026-11-30T09:00:00.000Z' });
+    await router.handle({ kind: 'popup.pause', until: null }, popup);
+    expect(await status()).toMatchObject({ recording: 'on', pausedUntil: null });
+
+    const before = [...config.excludedDomains];
+    await router.handle({ kind: 'popup.exclude', host: 'www.bank.example', exclude: true }, popup);
+    expect(config.excludedDomains).toEqual([...before, 'bank.example']);
+    await router.handle({ kind: 'popup.exclude', host: 'bank.example', exclude: false }, popup);
+    expect(config.excludedDomains).toEqual(before);
+  });
+
+  it('knows whether the page in front is saved', async () => {
+    const { router } = setup([]);
+    expect(await router.handle({ kind: 'popup.known', url: 'https://example.com/saved', title: '' }, popup)).toEqual({ ok: true, item: { id: 7, at: '2026-11-28T08:00:00.000Z' } });
+    expect(await router.handle({ kind: 'popup.known', url: 'https://example.com/new', title: '' }, popup)).toEqual({ ok: true, item: null });
+  });
+
+  it('finds pages, and shows one in the tab where it is still open', async () => {
+    const { router, found, mock, opened } = setup([tab(1, 'https://x.com', { active: true }), tab(2, 'https://example.com/a#part-2', { windowId: 2 })]);
+    found.hits = [{ item: { id: 5, url: 'https://example.com/a', title: 'A', domain: 'example.com', lastCapturedAt: '2026-11-29T08:00:00.000Z' } }];
+    found.history = [
+      { itemId: null, url: 'https://example.com/b', title: '', domain: 'example.com', lastVisitAt: '2026-11-28T08:00:00.000Z' },
+      { itemId: 5, url: 'https://example.com/a', title: 'A', domain: 'example.com', lastVisitAt: '2026-11-28T08:00:00.000Z' }, // saved: listed already
+      { itemId: null, url: 'javascript:alert(1)', title: 'x', domain: '', lastVisitAt: '2026-11-28T08:00:00.000Z' },
+    ];
+    const reply = (await router.handle({ kind: 'popup.find', q: 'a' }, popup)) as { ok: true; pages: FoundPage[] };
+    expect(reply.pages.map((page) => [page.itemId, page.title])).toEqual([[5, 'A'], [null, 'https://example.com/b']]);
+
+    await router.handle({ kind: 'popup.open', url: 'https://example.com/a', itemId: 5, windowId: 1 }, popup);
+    expect(mock.created).toEqual([]);
+    expect(mock.focused).toEqual([2]);
+    expect(opened).toEqual([5]);
+    await router.handle({ kind: 'popup.open', url: 'https://example.com/b', itemId: null, windowId: 1 }, popup);
+    expect(mock.created).toEqual([{ windowId: 1, url: 'https://example.com/b', active: true }]);
+    expect(opened).toEqual([5]);
   });
 
   it('answers getInfo and lists only capturable tabs of the window', async () => {
@@ -181,7 +319,7 @@ describe('MessageRouter', () => {
       tab(3, 'https://fresh.example', { lastAccessed: now - 1_000, active: true }),
     ]);
     const status = await router.handle({ kind: 'popup.status', windowId: 1 }, { id: 'ext-id' });
-    expect(status).toMatchObject({ serverOnline: true, windowTabs: 2, allTabs: 3, idleTabs: 1, pendingSync: 0 });
+    expect(status).toMatchObject({ server: 'online', windowTabs: 2, idleTabs: 1, pendingSync: 0 });
     const idle = await router.handle({ kind: 'popup.catch', scope: 'idle', close: false }, { id: 'ext-id' });
     expect(idle).toMatchObject({ ok: true, outcome: { captured: 1 } });
     expect(state.requests[0]!.tabs.map((t) => t.url)).toEqual(['https://old.example']);

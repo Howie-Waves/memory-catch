@@ -24,6 +24,10 @@ const STOPWORDS = new Set(
 
 const HAN = /\p{Script=Han}/u;
 
+/** Words glued together from function words only ("过的", "看看", "是不是") say nothing either. */
+const FUNCTION_CHARS = new Set([...'的了是也都就而但把被让给对从向到于之其这那不很吗呢吧啊呀哦想要有看说讲找过做个去来能会可还再又才用得地着么次我你他她它']);
+const isFiller = (word: string): boolean => STOPWORDS.has(word) || (word.length > 1 && word.length <= 3 && [...word].every((char) => FUNCTION_CHARS.has(char)));
+
 export function segmentWords(text: string): string[] {
   const words: string[] = [];
   for (const part of segmenter.segment(text)) {
@@ -43,7 +47,7 @@ export function queryTerms(text: string, max = 16): string[] {
   const seen = new Set<string>();
   const terms: string[] = [];
   for (const word of segmentWords(text)) {
-    if (STOPWORDS.has(word) || seen.has(word)) continue;
+    if (isFiller(word) || seen.has(word)) continue;
     if (word.length === 1 && !HAN.test(word) && !/\d/.test(word)) continue;
     seen.add(word);
     terms.push(word);
@@ -53,5 +57,5 @@ export function queryTerms(text: string, max = 16): string[] {
 }
 
 export function isStopword(word: string): boolean {
-  return STOPWORDS.has(word.toLowerCase());
+  return isFiller(word.toLowerCase());
 }

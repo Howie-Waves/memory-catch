@@ -6,6 +6,8 @@ export interface CaptureConfig {
   dwellSeconds: number;
   syncHistory: boolean;
   excludedDomains: string[];
+  /** Nothing is recorded before this moment (a pause the user asked for); null = not paused. */
+  pausedUntil: string | null;
 }
 
 export const DEFAULT_CAPTURE_CONFIG: CaptureConfig = {
@@ -13,13 +15,17 @@ export const DEFAULT_CAPTURE_CONFIG: CaptureConfig = {
   dwellSeconds: 20,
   syncHistory: true,
   excludedDomains: [...DEFAULT_EXCLUDED_DOMAINS],
+  pausedUntil: null,
 };
 
+export const isPaused = (config: Pick<CaptureConfig, 'pausedUntil'>, now: number): boolean =>
+  config.pausedUntil !== null && Date.parse(config.pausedUntil) > now;
+
 const KEY = 'captureConfig';
-const REFRESH_MS = 5 * 60_000;
+const REFRESH_MS = 60_000;
 
 /**
- * Keeps the service's capture settings at hand: refreshed every few minutes, remembered across restarts,
+ * Keeps the service's capture settings at hand: refreshed every minute, remembered across restarts,
  * and the defaults while the service has never been reached.
  */
 export class CaptureConfigCache {
@@ -29,26 +35,44 @@ export class CaptureConfigCache {
   constructor(
     private readonly deps: {
       storage: chrome.storage.StorageArea;
-      fetchConfig: () => Promise<CaptureConfig | null>;
+      fetchConfig: () => Promise<Partial<CaptureConfig> | null>;
+      /** Recording was switched off, paused or resumed. */
+      onSwitch?: () => void;
       now?: () => number;
     },
   ) {}
 
-  async get(): Promise<CaptureConfig> {
-    const now = this.deps.now?.() ?? Date.now();
+  /** `maxAgeMs`: how old the settings may be, for places that show them. */
+  async get(maxAgeMs = REFRESH_MS): Promise<CaptureConfig> {
     if (!this.value) {
-      const stored = (await this.deps.storage.get(KEY))[KEY] as CaptureConfig | undefined;
-      this.value = { ...DEFAULT_CAPTURE_CONFIG, ...stored };
+      const stored = (await this.deps.storage.get(KEY))[KEY] as Partial<CaptureConfig> | undefined;
+      this.value ??= { ...DEFAULT_CAPTURE_CONFIG, ...stored };
     }
-    if (now - this.fetchedAt > REFRESH_MS) await this.refresh();
+    if (this.now() - this.fetchedAt > maxAgeMs) await this.refresh();
     return this.value;
   }
 
   async refresh(): Promise<void> {
-    this.fetchedAt = this.deps.now?.() ?? Date.now();
+    this.fetchedAt = this.now();
     const fresh = await this.deps.fetchConfig().catch(() => null);
-    if (!fresh) return;
-    this.value = { ...DEFAULT_CAPTURE_CONFIG, ...fresh };
-    await this.deps.storage.set({ [KEY]: this.value });
+    if (fresh) await this.put(fresh);
+  }
+
+  /** Settings that were just read or changed. */
+  async put(fresh: Partial<CaptureConfig>): Promise<void> {
+    const before = this.value;
+    const next = { ...DEFAULT_CAPTURE_CONFIG, ...fresh };
+    this.value = next;
+    this.fetchedAt = this.now();
+    if (before && this.recording(before) !== this.recording(next)) this.deps.onSwitch?.();
+    await this.deps.storage.set({ [KEY]: next });
+  }
+
+  private recording(config: CaptureConfig): boolean {
+    return config.autoRemember && !isPaused(config, this.now());
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 }

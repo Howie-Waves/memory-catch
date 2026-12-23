@@ -5,5 +5,6 @@
 export const TASK_MARKERS = {
   enrich: '[任务: enrich]',
   sessionName: '[任务: session_name]',
+  topicName: '[任务: topic_name]',
   connectionTest: '[任务: connection_test]',
 } as const;

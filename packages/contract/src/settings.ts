@@ -43,6 +43,8 @@ export const CaptureSettings = z.object({
   syncHistory: z.boolean(),
   /** Sites never remembered or synced, e.g. "mail.google.com" or "bank.com" (subdomains included). */
   excludedDomains: z.array(z.string().max(200)).max(500),
+  /** Nothing is remembered or synced before this moment (a pause the user asked for); null = not paused. */
+  pausedUntil: z.string().nullable(),
 });
 export type CaptureSettings = z.infer<typeof CaptureSettings>;
 
@@ -53,6 +55,10 @@ export const EmbeddingEndpointPublic = z.object({
   hasKey: z.boolean(),
   apiKeyHint: z.string().nullable(),
 });
+
+/** Where API keys are kept: in the local database, or in the macOS keychain. */
+export const KeyStorage = z.enum(['database', 'keychain']);
+export type KeyStorage = z.infer<typeof KeyStorage>;
 
 export const Settings = z.object({
   llm: z.object({
@@ -68,6 +74,11 @@ export const Settings = z.object({
     openai: EmbeddingEndpointPublic.nullable(),
   }),
   capture: CaptureSettings,
+  security: z.object({
+    keyStorage: KeyStorage,
+    /** Whether this machine has a keychain Memory-Catch can use. */
+    keychainAvailable: z.boolean(),
+  }),
   runtime: z.object({
     dataDir: z.string(),
     version: z.string(),
@@ -75,6 +86,8 @@ export const Settings = z.object({
     fakeLlm: z.boolean(),
     /** The built browser extension ("load unpacked" this folder), when it exists next to the server. */
     extensionDir: z.string().nullable(),
+    /** The address AI tools connect to (Model Context Protocol). */
+    mcpUrl: z.string().nullable(),
   }),
 });
 export type Settings = z.infer<typeof Settings>;
@@ -89,6 +102,7 @@ export const SettingsUpdate = z.object({
     })
     .optional(),
   capture: CaptureSettings.partial().optional(),
+  security: z.object({ keyStorage: KeyStorage }).optional(),
   embedding: z
     .object({
       mode: EmbeddingMode.optional(),

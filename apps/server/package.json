@@ -1,6 +1,6 @@
 {
   "name": "@memory-catch/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,6 +13,7 @@
     "@huggingface/transformers": "^4.3.2",
     "@memory-catch/contract": "workspace:*",
     "@memory-catch/core": "workspace:*",
+    "@modelcontextprotocol/server": "^2.6.0",
     "better-sqlite3": "^13.2.0",
     "hono": "^4.13.23",
     "unpdf": "^2.2.3",

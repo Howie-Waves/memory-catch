@@ -158,6 +158,30 @@ describe('CaptureService.capture', () => {
     expect(queuedJobs(t.repos).map((j) => j.type)).toEqual(['enrich', 'embed']);
   });
 
+  it('gives a page saved by an earlier version its headings and code back, without asking the model again', () => {
+    const flat = '安装\n\n先运行下面的命令。\n\nnpm install\n\n- 第一点\n- 第二点';
+    const structured = '## 安装\n\n先运行下面的命令。\n\n```bash\nnpm install\n```\n\n1. 第一点\n2. 第二点';
+    const url = 'https://example.com/setup';
+    const id = service.capture(captureRequest([htmlTab(url, '安装指南', flat)])).results[0]!.itemId!;
+    const before = t.repos.items.getRow(id)!;
+    expect(before.text_format).toBe('plain');
+    t.repos.items.update(id, { enrich_state: 'done', embed_state: 'done', enriched_hash: before.text_hash });
+    t.repos.db.prepare('DELETE FROM jobs').run();
+
+    const again = (text: string) => {
+      const tab = htmlTab(url, '安装指南', text);
+      return service.capture(captureRequest([{ ...tab, content: { ...tab.content, format: 'markdown' } as typeof tab.content }]));
+    };
+    again(structured);
+    const after = t.repos.items.getRow(id)!;
+    expect(after).toMatchObject({ text: structured, text_format: 'markdown', enrich_state: 'done', word_count: before.word_count });
+    expect(after.enriched_hash).toBe(after.text_hash);
+    expect(queuedJobs(t.repos).filter((job) => job.item_id === id)).toEqual([]);
+
+    again(`${structured}\n\n新增的一段。`);
+    expect(t.repos.items.getRow(id)!.enrich_state).toBe('pending');
+  });
+
   it('keeps user tags and appends notes on recapture', () => {
     const first = service.capture(captureRequest([htmlTab(sparse.url, sparse.title, sparse.text, { note: '开题报告要引用' })]));
     const id = first.results[0]!.itemId!;

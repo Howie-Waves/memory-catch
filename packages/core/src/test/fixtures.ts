@@ -22,6 +22,7 @@ export function itemRow(overrides: Partial<NewItemRow> = {}): NewItemRow {
     lang: null,
     meta: '{}',
     text: null,
+    text_format: 'plain',
     text_hash: null,
     text_truncated: 0,
     word_count: 0,

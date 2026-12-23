@@ -39,7 +39,7 @@ export class ItemsService {
     const row = repos.items.getRow(id);
     if (!row) throw notFound('条目');
     const tags = repos.items.tags(id).map((t) => t.tag);
-    return toDetail(row, tags, repos.captures.forItem(id), config.maxDetailTextChars);
+    return toDetail(row, tags, repos.captures.forItem(id), repos.items.topicOf(id), config.maxDetailTextChars);
   }
 
   summary(id: number): ItemSummary {

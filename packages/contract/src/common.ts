@@ -1,31 +1,30 @@
 import { z } from 'zod';
+import { ITEM_KINDS } from './constants';
 
-export { APP_NAME, API_VERSION, API_BASE, DEFAULT_PORT } from './constants';
+export { APP_NAME, API_VERSION, API_BASE, DEFAULT_PORT, EXTENSION_TOKEN_HEADER, ITEM_KINDS, MCP_PATH } from './constants';
 
 /** What kind of resource a saved page is. */
-export const ItemKind = z.enum([
-  'paper',
-  'article',
-  'docs',
-  'repo',
-  'video',
-  'discussion',
-  'news',
-  'product',
-  'reference',
-  'other',
-]);
+export const ItemKind = z.enum(ITEM_KINDS);
 export type ItemKind = z.infer<typeof ItemKind>;
-export const ITEM_KINDS = ItemKind.options;
 
 /** Processing state of one pipeline stage (extract / enrich / embed). */
 export const StageState = z.enum(['pending', 'running', 'done', 'failed', 'skipped']);
 export type StageState = z.infer<typeof StageState>;
 
-/** How a capture session was started. */
-/** How a capture session was started; 'auto' = pages the extension remembered while the user read them. */
-export const SessionSource = z.enum(['tab', 'window', 'idle', 'selection', 'agent', 'context_menu', 'link', 'auto']);
+/**
+ * How a capture session was started. 'auto' = pages the extension remembered while the user read them,
+ * 'history' = saved from the browsing history, 'import' = bookmarks, a link list or an export file.
+ */
+export const SessionSource = z.enum(['tab', 'window', 'idle', 'selection', 'agent', 'context_menu', 'link', 'auto', 'history', 'import']);
 export type SessionSource = z.infer<typeof SessionSource>;
+
+/** 'markdown': headings, lists, quotes, tables and code are marked; all other characters are just text. */
+export const TextFormat = z.enum(['plain', 'markdown']);
+export type TextFormat = z.infer<typeof TextFormat>;
+
+/** 'auto': remembered while the user read it; 'manual': caught on purpose; 'import': came in with an import. */
+export const ItemOrigin = z.enum(['manual', 'auto', 'import']);
+export type ItemOrigin = z.infer<typeof ItemOrigin>;
 
 export const ItemStatus = z.enum(['active', 'archived']);
 export type ItemStatus = z.infer<typeof ItemStatus>;
@@ -53,6 +52,14 @@ export function csvArray<T extends z.ZodType>(item: T) {
   }, z.array(item).optional());
 }
 
+/** A yes/no query parameter: `1`, `true`, `0`, `false`. */
+export const QueryFlag = z.preprocess((value) => {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value === '1' || value === 'true') return true;
+  if (value === '0' || value === 'false') return false;
+  return value;
+}, z.boolean().optional());
+
 export const HttpUrl = z
   .string()
   .trim()
@@ -76,6 +83,8 @@ export const ErrorCode = z.enum([
   'llm_not_configured',
   'llm_error',
   'conversation_too_long',
+  /** A browser extension the user has not allowed yet. */
+  'extension_not_paired',
   'internal',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;

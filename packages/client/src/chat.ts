@@ -24,7 +24,8 @@ export interface ChatState {
 export const initialChatState: ChatState = { conversationId: null, messages: [], streaming: false, error: null };
 
 export type ChatAction =
-  | { type: 'send'; text: string; localId: string; createdAt: string }
+  /** `retry`: the last question is asked again, so it and its answer give way to the new turn. */
+  | { type: 'send'; text: string; localId: string; createdAt: string; retry?: boolean }
   | { type: 'event'; event: ChatEvent }
   | { type: 'load'; conversation: ConversationDetail }
   | { type: 'action_updated'; action: AgentAction }
@@ -59,7 +60,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         streaming: true,
         error: null,
         messages: [
-          ...state.messages,
+          ...(action.retry ? state.messages.slice(0, state.messages.findLastIndex((m) => m.role === 'user')) : state.messages),
           {
             id: action.localId,
             role: 'user',

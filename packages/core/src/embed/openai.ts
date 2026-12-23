@@ -12,7 +12,8 @@ export class OpenAiEmbedder implements Embedder {
   readonly mode = 'openai' as const;
   readonly id: string;
   readonly minSimilarity = 0.35;
-  readonly similarityWindow = 0.12;
+  readonly strongSimilarity = 0.62;
+  readonly similarityWindow = 0.14;
   private readonly client: OpenAI;
   private state: EmbedderState = 'idle';
   private message: string | null = null;

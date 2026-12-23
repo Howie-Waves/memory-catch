@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase, type Db } from '../db/database';
-import { migrate } from '../db/migrations';
+import { LATEST_VERSION, migrate } from '../db/migrations';
 import { createRepos, type Repos } from './index';
 import { itemRow } from '../test/fixtures';
 
@@ -18,7 +18,7 @@ const count = (sql: string, ...params: unknown[]) => db.prepare(sql).pluck().get
 describe('migrations', () => {
   it('is idempotent', () => {
     expect(migrate(db)).toEqual([]);
-    expect(count('SELECT COUNT(*) FROM schema_migrations')).toBe(3);
+    expect(count('SELECT COUNT(*) FROM schema_migrations')).toBe(LATEST_VERSION);
   });
 });
 

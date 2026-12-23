@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_PORT, ProviderFormat } from '@memory-catch/contract';
 import type { LogLevel, SettingsEnv } from '@memory-catch/core';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 export interface ServerConfig {
   port: number;

@@ -1,5 +1,5 @@
 import type { CoreContext } from '../context';
-import { PermanentJobError, type JobHandler } from '../jobs/types';
+import { LOW_PRIORITY, PermanentJobError, type JobHandler } from '../jobs/types';
 import type { CaptureService } from '../services/capture.service';
 import { parseJson } from '../repo/rows';
 import { errorMessage } from '../util/errors';
@@ -8,10 +8,6 @@ import { fetchResource, type FetchOptions } from './fetcher';
 import { extractHtml } from './html';
 import { extractPdf } from './pdf';
 
-/**
- * Gets text for items the browser could not read: PDFs that were never
- * uploaded and tabs that were discarded or captured as bare links.
- */
 /** After its quick retries, a page that could not be downloaded is tried again later (flaky networks heal). */
 export const SLOW_RETRY_MS = [10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000];
 
@@ -19,6 +15,10 @@ function laterText(ms: number): string {
   return ms >= 24 * 60 * 60_000 ? `${Math.round(ms / (24 * 60 * 60_000))} 天` : ms >= 60 * 60_000 ? `${Math.round(ms / (60 * 60_000))} 小时` : `${Math.round(ms / 60_000)} 分钟`;
 }
 
+/**
+ * Gets text for items the browser could not read: PDFs that were never
+ * uploaded and tabs that were discarded or captured as bare links.
+ */
 export function createExtractHandler(
   ctx: CoreContext,
   capture: CaptureService,
@@ -42,6 +42,7 @@ export function createExtractHandler(
       const page = extractHtml(resource.text, ctx.config.maxTextChars);
       capture.applyExtractedText(itemId, {
         text: page.text,
+        format: page.format,
         source: 'server_fetch',
         title: page.title,
         lang: page.lang,
@@ -100,13 +101,16 @@ export function createExtractHandler(
         return;
       }
       const retries = payload.retries ?? 0;
-      const later = !(error instanceof PermanentJobError) ? SLOW_RETRY_MS[retries] : undefined;
-      if (later !== undefined) ctx.scheduler.schedule('extract', { itemId, payload: { ...payload, retries: retries + 1 }, delayMs: later });
+      const imported = ctx.repos.items.getSummaryRow(itemId)?.origin === 'import';
+      const priority = imported ? LOW_PRIORITY : undefined;
+      // old bookmarks are often dead: once is enough for them
+      const later = !(error instanceof PermanentJobError) && !(imported && retries > 0) ? SLOW_RETRY_MS[retries] : undefined;
+      if (later !== undefined) ctx.scheduler.schedule('extract', { itemId, payload: { ...payload, retries: retries + 1 }, delayMs: later, priority });
       const suffix = later !== undefined ? `（${laterText(later)}后自动再试）` : '';
       ctx.repos.items.update(itemId, { extract_state: 'failed', last_error: `抓取正文失败：${errorMessage(error)}${suffix}` });
       // still understand and index what we have (title, URL), so the item stays findable
-      ctx.scheduler.schedule('enrich', { itemId });
-      ctx.scheduler.schedule('embed', { itemId });
+      ctx.scheduler.schedule('enrich', { itemId, priority });
+      ctx.scheduler.schedule('embed', { itemId, priority });
       capture.emitItems([itemId]);
     },
   };
